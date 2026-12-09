@@ -8,7 +8,7 @@ on:
         default: false
   push:
     branches: [main]
-    paths: [release.py, smoke_test.py, build_models.py, installer.iss, runtime.py, core.py, app.py, design.py, language.py, requirements.txt, '.github/workflows/windows.yml']
+    paths: [release.py, test_core.py, smoke_test.py, build_models.py, installer.iss, runtime.py, core.py, app.py, design.py, language.py, requirements.txt, '.github/workflows/windows.yml']
     tags: ['v*.*.*']
 permissions:
   contents: read
@@ -72,5 +72,5 @@ jobs:
           $files = (Get-ChildItem output -File).FullName
           $setup = Get-ChildItem output/Bridge-Setup-*.exe | Select-Object -First 1
           $tag = 'v' + ($setup.BaseName -replace '^Bridge-Setup-','')
-          gh release create $tag $files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "Bridge Studio $tag" --notes 'One-click online installer: automatically installs Qwen 7B and multilingual Whisper Small. No separate Ollama or model setup. Internet required during installation; local translation afterwards.'
+          gh release create $tag $files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "Bridge Studio $tag" --notes 'Faster live subtitles: 3 speed modes, concurrent recognition and translation, streaming captions, and latency diagnostics. Qwen 7B and Whisper Small unchanged. One-click online installer; local translation afterwards.'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

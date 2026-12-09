@@ -1,10 +1,36 @@
 """Local-only translation and audio segmentation. No network except bundled engine loopback."""
 import json
 import threading
+import time
+import queue
 import urllib.request
 import urllib.error
 from collections import deque
 from runtime import endpoint
+
+# Segments include a short silence tail; max_sec limits uninterrupted speech.
+PROFILES = {
+    'fast': {'min_sec': .30, 'max_sec': 2.4, 'silence': .30, 'history': 0, 'beam': 1},
+    'balanced': {'min_sec': .40, 'max_sec': 3.2, 'silence': .35, 'history': 1, 'beam': 1},
+    'quality': {'min_sec': .50, 'max_sec': 5.0, 'silence': .55, 'history': 3, 'beam': 3},
+}
+def profile(name):
+    return PROFILES.get(name, PROFILES['balanced'])
+def put_latest(q, item):
+    """Bound backlog; return True if a queued item was discarded."""
+    try:
+        q.put_nowait(item)
+        return False
+    except queue.Full:
+        dropped = False
+        try:
+            q.get_nowait()
+            dropped = True
+        except queue.Empty:
+            pass
+        try:q.put_nowait(item)
+        except queue.Full:return True
+        return dropped
 
 class Translator:
     def __init__(self, model='qwen2.5:7b'):
@@ -13,7 +39,8 @@ class Translator:
         self.context = {}
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-    def translate(self, text, target, channel='manual', source=None):
+    def translate(self, text, target, channel='manual', source=None, mode='quality', on_partial=None, stop=None):
+        if stop is not None and stop.is_set():return ''
         text = text.strip()
         if not text:
             return ''
@@ -31,21 +58,45 @@ class Translator:
                   'Use context only to resolve references. Do not invent details. Keep line breaks when useful. '
                   'For English, use natural casual Discord speech, contractions and idiomatic phrasing, without adding slang.')
         with self.lock:
+            if stop is not None and stop.is_set():return ''
             model = self.model
             key = (channel, source, target)
             history = self.context.setdefault(key, deque(maxlen=3))
-            user = json.dumps({'previous_source_and_translations': list(history), 'current_text_to_translate': text}, ensure_ascii=False)
-            data = {'model':model, 'messages':[{'role':'system','content':system},{'role':'user','content':user}], 'stream':False,'temperature':0.15,'max_tokens':min(1024,max(96,len(text)*2))}
+            count = profile(mode)['history'] if channel == 'voice' else 3
+            prior = list(history)[-count:] if count else []
+            if channel == 'voice':prior = [(a[-200:], b[-200:]) for a,b in prior]
+            user = json.dumps({'previous_source_and_translations': prior, 'current_text_to_translate': text}, ensure_ascii=False)
+            data = {'model':model, 'messages':[{'role':'system','content':system},{'role':'user','content':user}], 'stream':on_partial is not None,'temperature':0.15,'max_tokens':min(384 if channel=='voice' else 1024,max(64 if channel=='voice' else 96,len(text)*2))}
             url, headers = endpoint()
             request = urllib.request.Request(url, data=json.dumps(data).encode(),headers=headers)
             try:
                 with self.opener.open(request,timeout=90) as r:
-                    response = json.load(r)
+                    if on_partial is None:
+                        result = json.load(r)['choices'][0]['message']['content'].strip()
+                    else:
+                        chunks=[];last=0.0
+                        for raw in r:
+                            if stop is not None and stop.is_set():return ''
+                            line=raw.decode('utf-8').strip()
+                            if not line.startswith('data:'):continue
+                            payload=line[5:].strip()
+                            if payload=='[DONE]':break
+                            event=json.loads(payload)
+                            if event.get('error'):raise RuntimeError(str(event['error']))
+                            choices=event.get('choices') or []
+                            token=choices[0].get('delta',{}).get('content') if choices else None
+                            if not token:continue
+                            chunks.append(token)
+                            current=''.join(chunks).strip()
+                            now=time.monotonic()
+                            if len(current)>=8 and now-last>=.12:
+                                on_partial(current);last=now
+                        result=''.join(chunks).strip()
             except urllib.error.HTTPError as e:
                 raise RuntimeError(f'Local engine HTTP {e.code}: {e.read(400).decode(errors="replace")}') from e
             except OSError as e:
                 raise RuntimeError('Local translation engine unavailable.') from e
-            result = response['choices'][0]['message']['content'].strip()
+            if stop is not None and stop.is_set():return ''
             if not result:
                 raise RuntimeError('Модель вернула пустой перевод.')
             history.append((text[:600],result[:600]))

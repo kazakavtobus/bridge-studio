@@ -5,9 +5,9 @@ from datetime import datetime
 from PySide6.QtCore import Qt, QObject, Signal, QTimer, QSize, QPropertyAnimation, QEasingCurve, QUrl
 from PySide6.QtGui import QFont, QTextCursor, QCursor, QFontMetrics, QIcon, QDesktopServices
 from PySide6.QtWidgets import (QApplication,QWidget,QLabel,QPushButton,QComboBox,QVBoxLayout,QHBoxLayout,QGridLayout,QTextEdit,QPlainTextEdit,QTabWidget,QFrame,QCheckBox,QSpinBox,QDoubleSpinBox,QMessageBox)
-from core import Translator, Segmenter
+from core import Translator, Segmenter, profile, put_latest
 from release import VERSION, check_release
-from runtime import ensure_engine, require_model, pull_model, asset_path, configure_logging, whisper_path
+from runtime import ensure_engine, require_model, pull_model, asset_path, configure_logging, whisper_path, engine_backend
 from design import StudioUI, icon
 
 TITLE='Bridge • Discord Translator'
@@ -17,7 +17,7 @@ SETTINGS=HOME/'settings.json'
 STYLE='''QWidget {background:#12141a;color:#eef0f5;font-family:"Segoe UI";font-size:14px;} QLabel {background:transparent;} QFrame#panel {background:#1b1e27;border:1px solid #2c303c;border-radius:12px;} QPushButton {background:#303647;border:1px solid #41495d;border-radius:8px;padding:10px 14px;font-weight:600;} QPushButton:hover {background:#3a4358;} QPushButton:disabled {color:#687080;background:#20232b;} QPushButton#primary {background:#6869e8;border:1px solid #7778f5;color:white;} QPushButton#primary:hover {background:#797bf5;} QComboBox,QSpinBox,QDoubleSpinBox,QPlainTextEdit,QTextEdit {background:#191c24;border:1px solid #353b49;border-radius:8px;padding:7px;selection-background-color:#6869e8;} QComboBox::drop-down {border:0;width:25px;} QTabWidget::pane {border:0;} QTabBar::tab {padding:10px 16px;color:#a6aebf;background:#191c24;border-radius:7px;margin-right:4px;} QTabBar::tab:selected {background:#303647;color:#fff;} QCheckBox {spacing:8px;} QCheckBox::indicator {width:17px;height:17px;}'''
 
 class Bus(QObject):
-    status=Signal(str); voice=Signal(str,str); text=Signal(str,str,str); release=Signal(object); devices=Signal(object)
+    status=Signal(str); voice=Signal(int,str,str); partial=Signal(int,str,str); performance=Signal(int,object); text=Signal(str,str,str); release=Signal(object); devices=Signal(object)
     action=Signal(str); error=Signal(str); audio=Signal(float); voice_done=Signal(int)
 
 class Overlay(QWidget):
@@ -71,14 +71,14 @@ class Overlay(QWidget):
         self.timer.start(seconds*1000)
 
 class AudioEngine:
-    def __init__(self,bus,translator):self.bus=bus;self.translator=translator;self.model=None;self.model_key=None;self.model_lock=threading.Lock()
+    def __init__(self,bus,translator):self.bus=bus;self.translator=translator;self.model=None;self.model_key=None;self.model_lock=threading.Lock();self.asr_device='CPU'
     def devices(self):
         import pyaudiowpatch as p
         with p.PyAudio() as pa:
             default=pa.get_default_wasapi_loopback()['index']
             return [(int(d['index']),d['name'],int(d['index'])==default) for d in pa.get_loopback_device_info_generator()]
-    def run(self,stop,generation,device,modelname,gpu,threshold,source,target):
-        q=queue.Queue(maxsize=3)
+    def run(self,stop,generation,device,modelname,gpu,threshold,source,target,mode):
+        cfg=profile(mode);q=queue.Queue(maxsize=3);phrases=queue.Queue(maxsize=3);dropped=[0,0]
         def capture():
             try:
                 import numpy as np
@@ -87,19 +87,14 @@ class AudioEngine:
                 from math import gcd
                 with p.PyAudio() as pa:
                     d=pa.get_default_wasapi_loopback() if device is None else pa.get_device_info_by_index(device)
-                    rate=int(d['defaultSampleRate']);ch=int(d['maxInputChannels']);n=max(256,int(rate*.1));seg=Segmenter(rate,threshold=threshold)
+                    rate=int(d['defaultSampleRate']);ch=int(d['maxInputChannels']);n=max(256,int(rate*.05));seg=Segmenter(rate,threshold=threshold,min_sec=cfg['min_sec'],max_sec=cfg['max_sec'],silence=cfg['silence'])
                     def callback(data,frames,ti,flags):
                         if stop.is_set():return (None,p.paComplete)
                         a=np.frombuffer(data,dtype=np.int16).astype(np.float32).reshape(-1,ch).mean(axis=1)/32768
                         self.bus.audio.emit(float(np.sqrt(np.mean(a*a))))
                         out=seg.push(a)
                         if out is not None:
-                            try:q.put_nowait(out)
-                            except queue.Full:
-                                try:q.get_nowait()
-                                except queue.Empty:pass
-                                try:q.put_nowait(out)
-                                except queue.Full:pass
+                            if put_latest(q,(out,time.monotonic())):dropped[0]+=1
                         return (None,p.paContinue)
                     with pa.open(format=p.paInt16,channels=ch,rate=rate,input=True,input_device_index=int(d['index']),frames_per_buffer=n,stream_callback=callback) as stream:
                         self.bus.status.emit(L('Слушаю: ')+d['name'])
@@ -108,6 +103,23 @@ class AudioEngine:
             except Exception as e:
                 if not stop.is_set():self.bus.error.emit(L('Захват аудио: ')+str(e))
                 stop.set()
+        def translate_worker():
+            while not stop.is_set():
+                try:text,lang,ended,asr_ms,asr_device=phrases.get(timeout=.15)
+                except queue.Empty:continue
+                if stop.is_set():break
+                started=time.monotonic()
+                def partial(value):
+                    if not stop.is_set():self.bus.partial.emit(generation,text,value)
+                try:
+                    translated=self.translator.translate(text,target,'voice',lang,mode=mode,on_partial=partial if mode!='quality' else None,stop=stop)
+                except Exception as e:
+                    if not stop.is_set():self.bus.error.emit(L('Перевод голоса: ')+str(e))
+                    continue
+                if translated and not stop.is_set():
+                    now=time.monotonic()
+                    self.bus.voice.emit(generation,text,translated)
+                    self.bus.performance.emit(generation,{'asr':asr_device,'engine':engine_backend(),'asr_ms':asr_ms,'translation_ms':round((now-started)*1000),'total_ms':round((now-ended)*1000),'dropped':sum(dropped)})
         try:
             import numpy as np
             from scipy.signal import resample_poly
@@ -120,35 +132,38 @@ class AudioEngine:
                 if key!=self.model_key:
                     self.bus.status.emit(L('Загружаю Whisper…'))
                     self.model=None;self.model_key=None
-                    try:self.model=WhisperModel(whisper_path(),local_files_only=True,device='cuda' if gpu else 'cpu',compute_type='int8_float16' if gpu else 'int8',cpu_threads=5)
+                    try:
+                        self.model=WhisperModel(whisper_path(),local_files_only=True,device='cuda' if gpu else 'cpu',compute_type='int8_float16' if gpu else 'int8',cpu_threads=5)
+                        self.asr_device='CUDA' if gpu else 'CPU'
                     except Exception:
                         if not gpu:raise
                         self.bus.status.emit(L('CUDA недоступна; перехожу на CPU.'))
                         self.model=WhisperModel(whisper_path(),local_files_only=True,device='cpu',compute_type='int8',cpu_threads=5)
+                        self.asr_device='CPU'
                     self.model_key=key
                 model=self.model
             if stop.is_set():return
             with p.PyAudio() as pa:
                 d=pa.get_default_wasapi_loopback() if device is None else pa.get_device_info_by_index(device);rate=int(d['defaultSampleRate']);device=int(d['index'])
             worker=threading.Thread(target=capture,daemon=True);worker.start()
+            threading.Thread(target=translate_worker,daemon=True).start()
             while not stop.is_set():
-                try:a=q.get(timeout=.25)
+                try:a,ended=q.get(timeout=.15)
                 except queue.Empty:continue
+                started=time.monotonic()
                 divisor=gcd(rate,16000);a=resample_poly(a,16000//divisor,rate//divisor).astype(np.float32)
                 try:
-                    parts,info=model.transcribe(a,language=source,beam_size=1,condition_on_previous_text=False,vad_filter=True,vad_parameters={'min_silence_duration_ms':250},no_speech_threshold=.6)
+                    parts,info=model.transcribe(a,language=source,beam_size=cfg['beam'],condition_on_previous_text=False,vad_filter=True,vad_parameters={'min_silence_duration_ms':250},no_speech_threshold=.6)
                     text=' '.join(s.text.strip() for s in parts).strip()
                 except Exception as e:
-                    if not gpu:raise
+                    if self.asr_device!='CUDA':raise
                     self.bus.status.emit(L('Ошибка GPU; переключаю Whisper на CPU.'))
                     with self.model_lock:
-                        self.model=WhisperModel(whisper_path(),local_files_only=True,device='cpu',compute_type='int8',cpu_threads=5);model=self.model
-                    continue
+                        self.model=WhisperModel(whisper_path(),local_files_only=True,device='cpu',compute_type='int8',cpu_threads=5);model=self.model;self.asr_device='CPU'
+                    parts,info=model.transcribe(a,language=source,beam_size=cfg['beam'],condition_on_previous_text=False,vad_filter=True,vad_parameters={'min_silence_duration_ms':250},no_speech_threshold=.6)
+                    text=' '.join(s.text.strip() for s in parts).strip()
                 if not text or stop.is_set():continue
-                try:translated=self.translator.translate(text,target,'voice',source or (info.language if info.language in ('ru','en') else None))
-                except Exception as e:
-                    self.bus.error.emit(L('Перевод голоса: ')+str(e));continue
-                if not stop.is_set():self.bus.voice.emit(text,translated)
+                if put_latest(phrases,(text,source or (info.language if info.language in ('ru','en') else None),ended,round((time.monotonic()-started)*1000),self.asr_device)):dropped[1]+=1
         except Exception as e:
             if not stop.is_set():self.bus.error.emit('Whisper: '+str(e))
         finally:stop.set();self.bus.voice_done.emit(generation)
@@ -161,7 +176,7 @@ class App(StudioUI, QWidget):
         except Exception:self.settings={}
         self.ui();self.bind();QTimer.singleShot(100,self.load_devices);QTimer.singleShot(150,self.register_hotkeys)
     def bind(self):
-        b=self.bus;b.status.connect(self.status.setText);b.error.connect(lambda x:self.status.setText('⚠ '+x));b.voice.connect(self.on_voice);b.text.connect(self.on_text);b.action.connect(self.on_action);b.voice_done.connect(self.on_voice_done);b.audio.connect(self.on_audio);b.release.connect(self.on_release);b.devices.connect(self.on_devices)
+        b=self.bus;b.status.connect(self.status.setText);b.error.connect(lambda x:self.status.setText('⚠ '+x));b.voice.connect(self.on_voice);b.partial.connect(self.on_partial);b.performance.connect(self.on_performance);b.text.connect(self.on_text);b.action.connect(self.on_action);b.voice_done.connect(self.on_voice_done);b.audio.connect(self.on_audio);b.release.connect(self.on_release);b.devices.connect(self.on_devices)
     def change_model(self,x):self.translator.model=x
     def load_devices(self):
         if self.loading_devices:return
@@ -207,15 +222,26 @@ class App(StudioUI, QWidget):
         if self.voice_stop is not None:
             self.voice_stop.set();self.voice_btn.setEnabled(False);self.status.setText(L('Останавливаю голосовой перевод…'));self.overlay.hide();self.update_voice_ui();return
         if self.source.currentData()==self.target.currentData():self.status.setText(L('Choose different languages'));return
-        self.source.setEnabled(False);self.target.setEnabled(False);self.swap_voice.setEnabled(False);self.voice_gen+=1;self.voice_stop=threading.Event();self.voice_btn.setText(L('Стоп'));self.refresh.setEnabled(False);self.device.setEnabled(False);self.whisper.setEnabled(False);self.gpu.setEnabled(False);self.update_voice_ui()
-        args=(self.voice_stop,self.voice_gen,self.device.currentData(),self.whisper.currentText(),self.gpu.isChecked(),self.threshold.value(),self.source.currentData(),self.target.currentData());threading.Thread(target=self.engine.run,args=args,daemon=True).start()
+        self.source.setEnabled(False);self.target.setEnabled(False);self.swap_voice.setEnabled(False);self.voice_gen+=1;self.voice_stop=threading.Event();self.voice_btn.setText(L('Стоп'));self.refresh.setEnabled(False);self.device.setEnabled(False);self.whisper.setEnabled(False);self.gpu.setEnabled(False);self.speed.setEnabled(False);self.performance_label.setText(L('Measuring…'));self.update_voice_ui()
+        args=(self.voice_stop,self.voice_gen,self.device.currentData(),self.whisper.currentText(),self.gpu.isChecked(),self.threshold.value(),self.source.currentData(),self.target.currentData(),self.speed.currentData());threading.Thread(target=self.engine.run,args=args,daemon=True).start()
     def on_voice_done(self,gen):
         if gen!=self.voice_gen:return
-        self.voice_stop=None;self.source.setEnabled(True);self.target.setEnabled(True);self.swap_voice.setEnabled(True);self.voice_btn.setText(L('Начать'));self.voice_btn.setEnabled(True);self.refresh.setEnabled(not self.loading_devices);self.device.setEnabled(True);self.whisper.setEnabled(True);self.gpu.setEnabled(True);self.meter.setText('Уровень звука: —');self.update_voice_ui()
+        self.voice_stop=None;self.source.setEnabled(True);self.target.setEnabled(True);self.swap_voice.setEnabled(True);self.voice_btn.setText(L('Начать'));self.voice_btn.setEnabled(True);self.refresh.setEnabled(not self.loading_devices);self.device.setEnabled(True);self.whisper.setEnabled(False);self.gpu.setEnabled(True);self.speed.setEnabled(True);self.meter.setText('Уровень звука: —');self.update_voice_ui()
         if self.status.text().startswith(L('Останавливаю')):self.status.setText(L('Голосовой перевод остановлен.'))
     def display(self,src,dst,kind):self.overlay.display(src,dst,kind,self.duration.value(),self.screen.currentIndex(),self.top.isChecked(),self.original.isChecked(),self.subtitle_size.value(),self.subtitle_opacity.value())
-    def on_voice(self,src,dst):
-        if self.voice_stop is None or self.voice_stop.is_set():return
+    def current_voice(self,gen):
+        return gen==self.voice_gen and self.voice_stop is not None and not self.voice_stop.is_set()
+    def on_partial(self,gen,src,dst):
+        if self.current_voice(gen) and self.show_overlay.isChecked():self.display(src,dst,'LIVE')
+    def on_performance(self,gen,data):
+        if not self.current_voice(gen):return
+        backend={'vulkan':'Vulkan','cpu':'CPU'}.get(data['engine'],'—')
+        self.performance_label.setText(
+            f"Whisper {data['asr']} · Qwen {backend}\n"
+            f"{L('Recognition')}: {data['asr_ms']} ms · {L('Translation')}: {data['translation_ms']} ms\n"
+            f"{L('After speech')}: {data['total_ms']} ms · {L('Dropped segments')}: {data['dropped']}")
+    def on_voice(self,gen,src,dst):
+        if not self.current_voice(gen):return
         self.history.add_entry(f'{datetime.now():%H:%M:%S}',src,dst)
         if self.show_overlay.isChecked():self.display(src,dst,'LIVE')
     def translate_box(self):self.manual(self.input.toPlainText(),self.text_target.currentData(),False,self.text_source.currentData())
@@ -271,7 +297,7 @@ class App(StudioUI, QWidget):
             for h in self.hotkeys:keyboard.remove_hotkey(h)
         except Exception:pass
         self.overlay.close()
-        try:SETTINGS.write_text(json.dumps({'model':self.model.currentText(),'whisper':self.whisper.currentText(),'gpu':self.gpu.isChecked(),'threshold':self.threshold.value(),'screen':self.screen.currentIndex(),'top':self.top.isChecked(),'original':self.original.isChecked(),'duration':self.duration.value(),'subtitle_size':self.subtitle_size.value(),'subtitle_opacity':self.subtitle_opacity.value(),'source':self.source.currentData(),'target':self.target.currentData(),'text_source':self.text_source.currentData(),'text_target':self.text_target.currentData(),'theme':self.theme,'show_overlay':self.show_overlay.isChecked()},ensure_ascii=False),encoding='utf-8')
+        try:SETTINGS.write_text(json.dumps({'model':self.model.currentText(),'whisper':self.whisper.currentText(),'gpu':self.gpu.isChecked(),'threshold':self.threshold.value(),'screen':self.screen.currentIndex(),'top':self.top.isChecked(),'original':self.original.isChecked(),'duration':self.duration.value(),'subtitle_size':self.subtitle_size.value(),'subtitle_opacity':self.subtitle_opacity.value(),'source':self.source.currentData(),'target':self.target.currentData(),'text_source':self.text_source.currentData(),'text_target':self.text_target.currentData(),'speed':self.speed.currentData(),'theme':self.theme,'show_overlay':self.show_overlay.isChecked()},ensure_ascii=False),encoding='utf-8')
         except Exception:pass
         event.accept()
 

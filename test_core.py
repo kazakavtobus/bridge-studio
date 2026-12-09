@@ -2,7 +2,9 @@ import json
 from unittest import TestCase, main
 from unittest.mock import patch
 import numpy as np
-from core import Translator, Segmenter
+from core import Translator, Segmenter, profile, put_latest
+import queue
+import threading
 
 class FakeResponse:
     def __enter__(self):return self
@@ -54,4 +56,29 @@ class Tests(TestCase):
         seg=Segmenter(1000,max_sec=1.0)
         for _ in range(9):self.assertIsNone(seg.push(np.ones(100,dtype=np.float32)*.05))
         self.assertEqual(len(seg.push(np.ones(100,dtype=np.float32)*.05)),1000)
+    def test_profiles(self):
+        self.assertLess(profile('fast')['max_sec'],profile('balanced')['max_sec'])
+        self.assertLess(profile('balanced')['silence'],profile('quality')['silence'])
+        seg=Segmenter(1000,threshold=.007,min_sec=.3,max_sec=2.4,silence=.3)
+        for _ in range(10):self.assertIsNone(seg.push(np.full(100,.05,dtype=np.float32)))
+        for _ in range(2):self.assertIsNone(seg.push(np.zeros(100,dtype=np.float32)))
+        self.assertIsNotNone(seg.push(np.zeros(100,dtype=np.float32)))
+    def test_latest_queue(self):
+        q=queue.Queue(maxsize=2)
+        self.assertFalse(put_latest(q,1));self.assertFalse(put_latest(q,2))
+        self.assertTrue(put_latest(q,3));self.assertEqual([q.get_nowait(),q.get_nowait()],[2,3])
+    def test_stream_and_cancel(self):
+        class Stream(FakeResponse):
+            def __iter__(self):
+                for value in ('Привет, ','как дела?'):
+                    yield ('data: '+json.dumps({'choices':[{'delta':{'content':value}}]},ensure_ascii=False)+'\n').encode()
+                yield b'data: [DONE]\n'
+        t=Translator();partials=[];stop=threading.Event()
+        with patch('core.endpoint',return_value=('http://127.0.0.1:12345/v1/chat/completions',{})),patch.object(t.opener,'open',return_value=Stream()) as call:
+            self.assertEqual(t.translate('Hello','ru','voice','en','fast',partials.append,stop),'Привет, как дела?')
+            self.assertTrue(partials)
+            data=json.loads(call.call_args.args[0].data)
+            self.assertTrue(data['stream']);self.assertEqual(json.loads(data['messages'][1]['content'])['previous_source_and_translations'],[])
+            stop.set();self.assertEqual(t.translate('Hi','ru','voice','en','fast',partials.append,stop),'')
+            self.assertEqual(call.call_count,1)
 if __name__=='__main__':main()

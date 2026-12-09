@@ -10,3 +10,5 @@ RU_EN['Загружаю Whisper…']='Loading Whisper…'
 EN_RU['Check local engine']='Проверить движок'
 EN_RU['Included / В комплекте']='В комплекте'
 RU_EN['Included / В комплекте']='Included'
+
+EN_RU.update({'Instant':'Мгновенный','Balanced':'Сбалансированный','Quality':'Максимальное качество','Performance':'Производительность','Choose before starting voice translation':'Выбери до запуска голосового перевода','Start voice translation to measure latency':'Запусти голосовой перевод для замера задержки','Measuring…':'Измеряю…','Recognition':'Распознавание','Translation':'Перевод','After speech':'После сегмента речи','Dropped segments':'Пропущенные сегменты'})

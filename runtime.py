@@ -7,6 +7,7 @@ MODEL='qwen2.5:7b'
 PROC=None
 BASE=None
 KEY=None
+BACKEND=None
 MODEL_FILE='qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf'
 def asset_path(name):
     return Path(getattr(sys,'_MEIPASS',Path(__file__).parent))/'assets'/name
@@ -24,7 +25,8 @@ def whisper_path():
         raise RuntimeError('Whisper model missing. Reinstall Bridge Studio.')
     return str(p)
 def stop_engine():
-    global PROC
+    global PROC,BACKEND
+    BACKEND=None
     if PROC is not None:
         if PROC.poll() is None:
             PROC.terminate()
@@ -38,9 +40,9 @@ def ready():
         with HTTP.open(req,timeout=1) as r:return r.status==200
     except OSError:return False
 def ensure_engine():
-    global PROC,BASE,KEY
+    global PROC,BASE,KEY,BACKEND
     with LOCK:
-        if PROC is not None and PROC.poll() is None and ready():return
+        if PROC is not None and PROC.poll() is None and BACKEND:return
         stop_engine()
         model=install_root()/'models'/'qwen'/MODEL_FILE
         if not model.is_file() or not model.with_name(MODEL_FILE.replace('00001','00002')).is_file():
@@ -57,7 +59,9 @@ def ensure_engine():
                 PROC=subprocess.Popen([str(engine),'-m',str(model),'--host','127.0.0.1','--port',str(port),'--api-key',KEY,'-c','4096','-t',str(max(2,min(6,(os.cpu_count() or 4)//2))),'-ngl',layers,'--parallel','1','--alias',MODEL],cwd=str(engine.parent),stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
                 for _ in range(120):
                     if PROC.poll() is not None:break
-                    if ready():return
+                    if ready():
+                        BACKEND=mode
+                        return
                     time.sleep(.5)
             except OSError:logging.exception('Engine startup failed: %s',mode)
             stop_engine()
@@ -69,3 +73,6 @@ def require_model(model):
     ensure_engine()
 def pull_model(model,notify):
     ensure_engine();notify('Model ready')
+
+def engine_backend():
+    return BACKEND if PROC is not None and PROC.poll() is None else None

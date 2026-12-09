@@ -9,7 +9,8 @@ def run():
     assert model is not None
     t=Translator()
     try:
-        a=t.translate('Hello, how are you?','ru',source='en')
+        partials=[]
+        a=t.translate('Hello, how are you?','ru',channel='voice',source='en',mode='fast',on_partial=partials.append)
         b=t.translate('Привет, как дела?','en',source='ru')
         assert any('\u0400'<=c<='\u04ff' for c in a),a
         assert b and any('a'<=c.lower()<='z' for c in b) and not any('\u0400'<=c<='\u04ff' for c in b),b
