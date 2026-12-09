@@ -76,3 +76,13 @@ def pull_model(model,notify):
 
 def engine_backend():
     return BACKEND if PROC is not None and PROC.poll() is None else None
+
+# Keep DLL-directory handles alive for CT2's lazy CUDA dependency loading.
+_CUDA_DIRS=[]
+def configure_cuda():
+    if sys.platform!='win32':return
+    p=asset_path('cuda')
+    if not p.is_dir():return
+    if not _CUDA_DIRS:
+        _CUDA_DIRS.append(os.add_dll_directory(str(p)))
+        os.environ['PATH']=str(p)+os.pathsep+os.environ.get('PATH','')

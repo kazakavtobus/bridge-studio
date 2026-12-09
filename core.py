@@ -10,12 +10,14 @@ from runtime import endpoint
 
 # Segments include a short silence tail; max_sec limits uninterrupted speech.
 PROFILES = {
-    'fast': {'min_sec': .30, 'max_sec': 2.4, 'silence': .30, 'history': 0, 'beam': 1},
-    'balanced': {'min_sec': .40, 'max_sec': 3.2, 'silence': .35, 'history': 1, 'beam': 1},
-    'quality': {'min_sec': .50, 'max_sec': 5.0, 'silence': .55, 'history': 3, 'beam': 3},
+    'fast': {'min_sec': .30, 'max_sec': 2.0, 'silence': .25, 'history': 0, 'beam': 1, 'mt_beam': 1, 'max_age': 3.5},
+    'balanced': {'min_sec': .40, 'max_sec': 2.8, 'silence': .35, 'history': 1, 'beam': 1, 'mt_beam': 2, 'max_age': 4.5},
+    'quality': {'min_sec': .50, 'max_sec': 5.0, 'silence': .55, 'history': 3, 'beam': 3, 'mt_beam': 3, 'max_age': 9.0},
 }
 def profile(name):
     return PROFILES.get(name, PROFILES['balanced'])
+def segment_expired(ended,mode,now=None):
+    return (time.monotonic() if now is None else now)-ended>profile(mode)['max_age']
 def put_latest(q, item):
     """Bound backlog; return True if a queued item was discarded."""
     try:

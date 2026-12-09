@@ -12,3 +12,5 @@ EN_RU['Included / В комплекте']='В комплекте'
 RU_EN['Included / В комплекте']='Included'
 
 EN_RU.update({'Instant':'Мгновенный','Balanced':'Сбалансированный','Quality':'Максимальное качество','Performance':'Производительность','Choose before starting voice translation':'Выбери до запуска голосового перевода','Start voice translation to measure latency':'Запусти голосовой перевод для замера задержки','Measuring…':'Измеряю…','Recognition':'Распознавание','Translation':'Перевод','After speech':'После сегмента речи','Dropped segments':'Пропущенные сегменты'})
+
+EN_RU.update({'Warming up models…':'Прогрев моделей…','Fast and Balanced: OPUS-MT; Quality: Qwen 7B':'Мгновенный и сбалансированный: OPUS-MT; качество: Qwen 7B','NVIDIA runtime included; compatible driver required. CPU fallback is automatic.':'Библиотеки NVIDIA в комплекте. Нужен совместимый драйвер. Переход на CPU автоматический.','Translation models':'Модели перевода'})

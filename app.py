@@ -5,9 +5,11 @@ from datetime import datetime
 from PySide6.QtCore import Qt, QObject, Signal, QTimer, QSize, QPropertyAnimation, QEasingCurve, QUrl
 from PySide6.QtGui import QFont, QTextCursor, QCursor, QFontMetrics, QIcon, QDesktopServices
 from PySide6.QtWidgets import (QApplication,QWidget,QLabel,QPushButton,QComboBox,QVBoxLayout,QHBoxLayout,QGridLayout,QTextEdit,QPlainTextEdit,QTabWidget,QFrame,QCheckBox,QSpinBox,QDoubleSpinBox,QMessageBox)
-from core import Translator, Segmenter, profile, put_latest
+from core import Translator, Segmenter, profile, put_latest, segment_expired
+from fast_mt import FastTranslator
+import logging
 from release import VERSION, check_release
-from runtime import ensure_engine, require_model, pull_model, asset_path, configure_logging, whisper_path, engine_backend
+from runtime import ensure_engine, require_model, pull_model, asset_path, configure_logging, whisper_path, engine_backend, configure_cuda
 from design import StudioUI, icon
 
 TITLE='Bridge • Discord Translator'
@@ -71,14 +73,14 @@ class Overlay(QWidget):
         self.timer.start(seconds*1000)
 
 class AudioEngine:
-    def __init__(self,bus,translator):self.bus=bus;self.translator=translator;self.model=None;self.model_key=None;self.model_lock=threading.Lock();self.asr_device='CPU'
+    def __init__(self,bus,translator):self.bus=bus;self.translator=translator;self.model=None;self.model_key=None;self.model_lock=threading.Lock();self.asr_device='CPU';self.fast_translator=FastTranslator()
     def devices(self):
         import pyaudiowpatch as p
         with p.PyAudio() as pa:
             default=pa.get_default_wasapi_loopback()['index']
             return [(int(d['index']),d['name'],int(d['index'])==default) for d in pa.get_loopback_device_info_generator()]
     def run(self,stop,generation,device,modelname,gpu,threshold,source,target,mode):
-        cfg=profile(mode);q=queue.Queue(maxsize=3);phrases=queue.Queue(maxsize=3);dropped=[0,0]
+        cfg=profile(mode);q=queue.Queue(maxsize=2);phrases=queue.Queue(maxsize=2);dropped=[0,0]
         def capture():
             try:
                 import numpy as np
@@ -108,37 +110,54 @@ class AudioEngine:
                 try:text,lang,ended,asr_ms,asr_device=phrases.get(timeout=.15)
                 except queue.Empty:continue
                 if stop.is_set():break
+                if segment_expired(ended,mode):dropped[1]+=1;continue
                 started=time.monotonic()
                 def partial(value):
                     if not stop.is_set():self.bus.partial.emit(generation,text,value)
                 try:
-                    translated=self.translator.translate(text,target,'voice',lang,mode=mode,on_partial=partial if mode!='quality' else None,stop=stop)
+                    if mode=='quality':
+                        translated=self.translator.translate(text,target,'voice',lang,mode=mode,on_partial=partial,stop=stop)
+                        backend='Qwen '+(engine_backend() or '—').upper()
+                    else:
+                        translated=self.fast_translator.translate(text,target,lang,beam=cfg['mt_beam'])
+                        backend='OPUS-MT CPU'
                 except Exception as e:
                     if not stop.is_set():self.bus.error.emit(L('Перевод голоса: ')+str(e))
                     continue
                 if translated and not stop.is_set():
                     now=time.monotonic()
                     self.bus.voice.emit(generation,text,translated)
-                    self.bus.performance.emit(generation,{'asr':asr_device,'engine':engine_backend(),'asr_ms':asr_ms,'translation_ms':round((now-started)*1000),'total_ms':round((now-ended)*1000),'dropped':sum(dropped)})
+                    self.bus.performance.emit(generation,{'asr':asr_device,'engine':backend,'asr_ms':asr_ms,'translation_ms':round((now-started)*1000),'total_ms':round((now-ended)*1000),'dropped':sum(dropped)})
         try:
             import numpy as np
             from scipy.signal import resample_poly
             from math import gcd
             import pyaudiowpatch as p
-            require_model(self.translator.model)
+            self.bus.status.emit(L('Warming up models…'))
+            if mode=='quality':require_model(self.translator.model)
+            else:self.fast_translator.warmup(source,target,cfg['mt_beam'])
+            if stop.is_set():return
             from faster_whisper import WhisperModel
+            def load_asr(use_gpu):
+                if use_gpu:configure_cuda()
+                m=WhisperModel(whisper_path(),local_files_only=True,device='cuda' if use_gpu else 'cpu',compute_type='int8_float16' if use_gpu else 'int8',cpu_threads=max(2,min(5,(os.cpu_count() or 4)//2)))
+                # Force lazy CUDA initialization before opening audio capture.
+                parts,_=m.transcribe(np.zeros(16000,dtype=np.float32),language=source or 'en',beam_size=1,vad_filter=False,max_new_tokens=1,condition_on_previous_text=False)
+                list(parts)
+                return m
             with self.model_lock:
                 key=(modelname,gpu)
                 if key!=self.model_key:
                     self.bus.status.emit(L('Загружаю Whisper…'))
                     self.model=None;self.model_key=None
                     try:
-                        self.model=WhisperModel(whisper_path(),local_files_only=True,device='cuda' if gpu else 'cpu',compute_type='int8_float16' if gpu else 'int8',cpu_threads=5)
+                        self.model=load_asr(gpu)
                         self.asr_device='CUDA' if gpu else 'CPU'
                     except Exception:
                         if not gpu:raise
+                        logging.exception('CUDA initialization failed; using CPU')
                         self.bus.status.emit(L('CUDA недоступна; перехожу на CPU.'))
-                        self.model=WhisperModel(whisper_path(),local_files_only=True,device='cpu',compute_type='int8',cpu_threads=5)
+                        self.model=load_asr(False)
                         self.asr_device='CPU'
                     self.model_key=key
                 model=self.model
@@ -150,6 +169,7 @@ class AudioEngine:
             while not stop.is_set():
                 try:a,ended=q.get(timeout=.15)
                 except queue.Empty:continue
+                if segment_expired(ended,mode):dropped[0]+=1;continue
                 started=time.monotonic()
                 divisor=gcd(rate,16000);a=resample_poly(a,16000//divisor,rate//divisor).astype(np.float32)
                 try:
@@ -157,9 +177,10 @@ class AudioEngine:
                     text=' '.join(s.text.strip() for s in parts).strip()
                 except Exception as e:
                     if self.asr_device!='CUDA':raise
+                    logging.exception('CUDA inference failed; using CPU')
                     self.bus.status.emit(L('Ошибка GPU; переключаю Whisper на CPU.'))
                     with self.model_lock:
-                        self.model=WhisperModel(whisper_path(),local_files_only=True,device='cpu',compute_type='int8',cpu_threads=5);model=self.model;self.asr_device='CPU'
+                        self.model=load_asr(False);model=self.model;self.asr_device='CPU'
                     parts,info=model.transcribe(a,language=source,beam_size=cfg['beam'],condition_on_previous_text=False,vad_filter=True,vad_parameters={'min_silence_duration_ms':250},no_speech_threshold=.6)
                     text=' '.join(s.text.strip() for s in parts).strip()
                 if not text or stop.is_set():continue
@@ -206,7 +227,7 @@ class App(StudioUI, QWidget):
         else:self.status.setText(L('Bridge is up to date.'))
     def prepare_model(self):
         if not self.model_btn.isEnabled():return
-        model=self.model.currentText();self.model_btn.setEnabled(False)
+        model=self.translator.model;self.model_btn.setEnabled(False)
         def run():
             try:ensure_engine();pull_model(model,self.bus.status.emit);self.bus.status.emit(L('Model ready'))
             except Exception as e:self.bus.error.emit(str(e))
@@ -235,9 +256,9 @@ class App(StudioUI, QWidget):
         if self.current_voice(gen) and self.show_overlay.isChecked():self.display(src,dst,'LIVE')
     def on_performance(self,gen,data):
         if not self.current_voice(gen):return
-        backend={'vulkan':'Vulkan','cpu':'CPU'}.get(data['engine'],'—')
+        backend=data.get('engine') or '—'
         self.performance_label.setText(
-            f"Whisper {data['asr']} · Qwen {backend}\n"
+            f"Whisper {data['asr']} · {backend}\n"
             f"{L('Recognition')}: {data['asr_ms']} ms · {L('Translation')}: {data['translation_ms']} ms\n"
             f"{L('After speech')}: {data['total_ms']} ms · {L('Dropped segments')}: {data['dropped']}")
     def on_voice(self,gen,src,dst):
@@ -297,7 +318,7 @@ class App(StudioUI, QWidget):
             for h in self.hotkeys:keyboard.remove_hotkey(h)
         except Exception:pass
         self.overlay.close()
-        try:SETTINGS.write_text(json.dumps({'model':self.model.currentText(),'whisper':self.whisper.currentText(),'gpu':self.gpu.isChecked(),'threshold':self.threshold.value(),'screen':self.screen.currentIndex(),'top':self.top.isChecked(),'original':self.original.isChecked(),'duration':self.duration.value(),'subtitle_size':self.subtitle_size.value(),'subtitle_opacity':self.subtitle_opacity.value(),'source':self.source.currentData(),'target':self.target.currentData(),'text_source':self.text_source.currentData(),'text_target':self.text_target.currentData(),'speed':self.speed.currentData(),'theme':self.theme,'show_overlay':self.show_overlay.isChecked()},ensure_ascii=False),encoding='utf-8')
+        try:SETTINGS.write_text(json.dumps({'model':self.model.currentText(),'whisper':self.whisper.currentText(),'gpu':self.gpu.isChecked(),'gpu_v6':self.gpu.isChecked(),'threshold':self.threshold.value(),'screen':self.screen.currentIndex(),'top':self.top.isChecked(),'original':self.original.isChecked(),'duration':self.duration.value(),'subtitle_size':self.subtitle_size.value(),'subtitle_opacity':self.subtitle_opacity.value(),'source':self.source.currentData(),'target':self.target.currentData(),'text_source':self.text_source.currentData(),'text_target':self.text_target.currentData(),'speed':self.speed.currentData(),'theme':self.theme,'show_overlay':self.show_overlay.isChecked()},ensure_ascii=False),encoding='utf-8')
         except Exception:pass
         event.accept()
 
@@ -306,6 +327,12 @@ if __name__=='__main__':
     try:ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
     except Exception:pass
     configure_logging()
+    configure_cuda()
+    if '--test-fast-translation' in sys.argv:
+        from fast_mt import self_test
+        try:sys.exit(self_test())
+        except Exception:
+            logging.exception('Packaged OPUS smoke test failed');sys.exit(2)
     from model_setup import models_ready, prepare_dialog, prepare_silent
     if '--prepare-models-silent' in sys.argv:sys.exit(prepare_silent())
     app=QApplication([sys.argv[0]]);app.setApplicationName(TITLE);app.setWindowIcon(QIcon(str(asset_path('bridge.ico'))))

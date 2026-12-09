@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.5.4"
+  #define AppVersion "0.6.0"
 #endif
 [Setup]
 AppId={{8F9D7E74-F233-4AA2-8437-A33C3CA7A72A}
@@ -17,6 +17,7 @@ UninstallDisplayIcon={app}\Bridge.exe
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+LicenseFile=assets\licenses\NVIDIA-terms.txt
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"

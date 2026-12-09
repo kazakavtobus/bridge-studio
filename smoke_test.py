@@ -3,8 +3,10 @@ import os
 os.environ['BRIDGE_CPU_ONLY']='1'
 from runtime import whisper_path, stop_engine
 from core import Translator
+from fast_mt import self_test
 from faster_whisper import WhisperModel
 def run():
+    self_test()
     model=WhisperModel(whisper_path(),local_files_only=True,device='cpu',compute_type='int8',cpu_threads=2)
     assert model is not None
     t=Translator()

@@ -2,7 +2,7 @@ import json
 from unittest import TestCase, main
 from unittest.mock import patch
 import numpy as np
-from core import Translator, Segmenter, profile, put_latest
+from core import Translator, Segmenter, profile, put_latest, segment_expired
 import queue
 import threading
 
@@ -38,11 +38,11 @@ class Tests(TestCase):
             self.assertEqual(call.call_count,1)
     def test_release(self):
         from release import REPO,parse_release
-        url=f'https://github.com/{REPO}/releases/download/v0.6.0/Bridge-Setup-0.6.0.exe'
-        self.assertEqual(parse_release({'tag_name':'v0.6.0','assets':[{'name':'Bridge-Setup-0.6.0.exe','browser_download_url':url}]})['url'],url)
+        url=f'https://github.com/{REPO}/releases/download/v0.7.0/Bridge-Setup-0.7.0.exe'
+        self.assertEqual(parse_release({'tag_name':'v0.7.0','assets':[{'name':'Bridge-Setup-0.7.0.exe','browser_download_url':url}]})['url'],url)
         self.assertEqual(parse_release({'tag_name':'v0.5.0'}),{})
-        self.assertEqual(parse_release({'tag_name':'v0.6.0','prerelease':True}),{})
-        with self.assertRaises(RuntimeError):parse_release({'tag_name':'v0.6.0','assets':[{'name':'Bridge-Setup-0.6.0.exe','browser_download_url':'https://example.com/evil.exe'}]})
+        self.assertEqual(parse_release({'tag_name':'v0.7.0','prerelease':True}),{})
+        with self.assertRaises(RuntimeError):parse_release({'tag_name':'v0.7.0','assets':[{'name':'Bridge-Setup-0.7.0.exe','browser_download_url':'https://example.com/evil.exe'}]})
     def test_segmentation(self):
         seg=Segmenter(1000)
         for _ in range(3):self.assertIsNone(seg.push(np.zeros(100,dtype=np.float32)))
@@ -63,6 +63,10 @@ class Tests(TestCase):
         for _ in range(10):self.assertIsNone(seg.push(np.full(100,.05,dtype=np.float32)))
         for _ in range(2):self.assertIsNone(seg.push(np.zeros(100,dtype=np.float32)))
         self.assertIsNotNone(seg.push(np.zeros(100,dtype=np.float32)))
+    def test_stale_segments(self):
+        self.assertFalse(segment_expired(10,'fast',13))
+        self.assertTrue(segment_expired(10,'fast',14))
+        self.assertFalse(segment_expired(10,'quality',14))
     def test_latest_queue(self):
         q=queue.Queue(maxsize=2)
         self.assertFalse(put_latest(q,1));self.assertFalse(put_latest(q,2))
