@@ -7,15 +7,15 @@ from core import Translator, Segmenter
 class FakeResponse:
     def __enter__(self):return self
     def __exit__(self,*args):pass
-    def read(self):return json.dumps({'message':{'content':'Бро, заходишь?'}}).encode()
+    def read(self):return json.dumps({'choices':[{'message':{'content':'Бро, заходишь?'}}]}).encode()
 
 class Tests(TestCase):
     def test_translate_request_and_history(self):
         t=Translator()
-        with patch.object(t.opener,'open',return_value=FakeResponse()) as call:
+        with patch('core.endpoint',return_value=('http://127.0.0.1:12345/v1/chat/completions',{'Content-Type':'application/json'})), patch.object(t.opener,'open',return_value=FakeResponse()) as call:
             self.assertEqual(t.translate('Bro, are you hopping on?','ru'),'Бро, заходишь?')
             req=call.call_args.args[0]
-            self.assertEqual(req.full_url,'http://127.0.0.1:11434/api/chat')
+            self.assertEqual(req.full_url,'http://127.0.0.1:12345/v1/chat/completions')
             data=json.loads(req.data)
             self.assertEqual(data['model'],'qwen2.5:7b')
             self.assertFalse(data['stream'])
@@ -28,7 +28,7 @@ class Tests(TestCase):
         with self.assertRaises(ValueError):Translator().translate('hello','fr')
     def test_explicit_source(self):
         t=Translator()
-        with patch.object(t.opener,'open',return_value=FakeResponse()) as call:
+        with patch('core.endpoint',return_value=('http://127.0.0.1:12345/v1/chat/completions',{'Content-Type':'application/json'})), patch.object(t.opener,'open',return_value=FakeResponse()) as call:
             t.translate('Привет','en','voice','ru')
             data=json.loads(call.call_args.args[0].data)
             self.assertIn('from Russian into natural conversational English',data['messages'][0]['content'])

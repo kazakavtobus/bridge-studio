@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.5.0"
+  #define AppVersion "0.5.1"
 #endif
 [Setup]
 AppId={{8F9D7E74-F233-4AA2-8437-A33C3CA7A72A}
@@ -22,6 +22,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 [Files]
 Source: "dist\Bridge\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#include "model-files.iss"
 [Icons]
 Name: "{autoprograms}\Bridge Studio"; Filename: "{app}\Bridge.exe"
 Name: "{autodesktop}\Bridge Studio"; Filename: "{app}\Bridge.exe"; Tasks: desktopicon
@@ -29,3 +30,17 @@ Name: "{autodesktop}\Bridge Studio"; Filename: "{app}\Bridge.exe"; Tasks: deskto
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 [Run]
 Filename: "{app}\Bridge.exe"; Description: "{cm:LaunchProgram,Bridge Studio}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+function NeedModel(Name, Expected: String): Boolean;
+var P: String;
+begin
+  P := ExpandConstant('{app}\models\qwen\') + Name;
+  Result := True;
+  if FileExists(P) then
+    try
+      Result := CompareText(GetSHA256OfFile(P), Expected) <> 0;
+    except
+      Result := True;
+    end;
+end;

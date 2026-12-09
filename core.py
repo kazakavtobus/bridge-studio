@@ -1,9 +1,10 @@
-"""Local-only translation and audio segmentation. No network except Ollama loopback."""
+"""Local-only translation and audio segmentation. No network except bundled engine loopback."""
 import json
 import threading
 import urllib.request
 import urllib.error
 from collections import deque
+from runtime import endpoint
 
 class Translator:
     def __init__(self, model='qwen2.5:7b'):
@@ -34,16 +35,17 @@ class Translator:
             key = (channel, source, target)
             history = self.context.setdefault(key, deque(maxlen=3))
             user = json.dumps({'previous_source_and_translations': list(history), 'current_text_to_translate': text}, ensure_ascii=False)
-            data = {'model':model, 'messages':[{'role':'system','content':system},{'role':'user','content':user}], 'stream':False,'keep_alive':'10m', 'options':{'temperature':0.15,'num_ctx':4096,'num_predict':min(1024,max(96,len(text)*2))}}
-            request = urllib.request.Request('http://127.0.0.1:11434/api/chat', data=json.dumps(data).encode(),headers={'Content-Type':'application/json'})
+            data = {'model':model, 'messages':[{'role':'system','content':system},{'role':'user','content':user}], 'stream':False,'temperature':0.15,'max_tokens':min(1024,max(96,len(text)*2))}
+            url, headers = endpoint()
+            request = urllib.request.Request(url, data=json.dumps(data).encode(),headers=headers)
             try:
                 with self.opener.open(request,timeout=90) as r:
                     response = json.load(r)
             except urllib.error.HTTPError as e:
-                raise RuntimeError(f'Ollama HTTP {e.code}: {e.read(400).decode(errors="replace")}') from e
+                raise RuntimeError(f'Local engine HTTP {e.code}: {e.read(400).decode(errors="replace")}') from e
             except OSError as e:
-                raise RuntimeError('Ollama недоступна. Запусти Ollama и проверь, что модель скачана.') from e
-            result = response['message']['content'].strip()
+                raise RuntimeError('Local translation engine unavailable.') from e
+            result = response['choices'][0]['message']['content'].strip()
             if not result:
                 raise RuntimeError('Модель вернула пустой перевод.')
             history.append((text[:600],result[:600]))

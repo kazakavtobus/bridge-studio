@@ -1,0 +1,18 @@
+"""CI: load real local models and translate both directions."""
+import os
+os.environ['BRIDGE_CPU_ONLY']='1'
+from runtime import whisper_path, stop_engine
+from core import Translator
+from faster_whisper import WhisperModel
+def run():
+    model=WhisperModel(whisper_path(),local_files_only=True,device='cpu',compute_type='int8',cpu_threads=2)
+    assert model is not None
+    t=Translator()
+    try:
+        a=t.translate('Hello, how are you?','ru',source='en')
+        b=t.translate('Привет, как дела?','en',source='ru')
+        assert any('\u0400'<=c<='\u04ff' for c in a),a
+        assert b and any('a'<=c.lower()<='z' for c in b) and not any('\u0400'<=c<='\u04ff' for c in b),b
+        print(a,b)
+    finally:stop_engine()
+if __name__=='__main__':run()

@@ -7,7 +7,7 @@ from PySide6.QtGui import QFont, QTextCursor, QCursor, QFontMetrics, QIcon, QDes
 from PySide6.QtWidgets import (QApplication,QWidget,QLabel,QPushButton,QComboBox,QVBoxLayout,QHBoxLayout,QGridLayout,QTextEdit,QPlainTextEdit,QTabWidget,QFrame,QCheckBox,QSpinBox,QDoubleSpinBox,QMessageBox)
 from core import Translator, Segmenter
 from release import VERSION, check_release
-from runtime import ensure_ollama, require_model, pull_model, asset_path, configure_logging
+from runtime import ensure_engine, require_model, pull_model, asset_path, configure_logging, whisper_path
 from design import StudioUI, icon
 
 TITLE='Bridge • Discord Translator'
@@ -118,13 +118,13 @@ class AudioEngine:
             with self.model_lock:
                 key=(modelname,gpu)
                 if key!=self.model_key:
-                    self.bus.status.emit(L('Загружаю Whisper… при первом запуске скачивается модель.'))
+                    self.bus.status.emit(L('Загружаю Whisper…'))
                     self.model=None;self.model_key=None
-                    try:self.model=WhisperModel(modelname,device='cuda' if gpu else 'cpu',compute_type='int8_float16' if gpu else 'int8',cpu_threads=5)
+                    try:self.model=WhisperModel(whisper_path(),local_files_only=True,device='cuda' if gpu else 'cpu',compute_type='int8_float16' if gpu else 'int8',cpu_threads=5)
                     except Exception:
                         if not gpu:raise
                         self.bus.status.emit(L('CUDA недоступна; перехожу на CPU.'))
-                        self.model=WhisperModel(modelname,device='cpu',compute_type='int8',cpu_threads=5)
+                        self.model=WhisperModel(whisper_path(),local_files_only=True,device='cpu',compute_type='int8',cpu_threads=5)
                     self.model_key=key
                 model=self.model
             if stop.is_set():return
@@ -142,7 +142,7 @@ class AudioEngine:
                     if not gpu:raise
                     self.bus.status.emit(L('Ошибка GPU; переключаю Whisper на CPU.'))
                     with self.model_lock:
-                        self.model=WhisperModel(modelname,device='cpu',compute_type='int8',cpu_threads=5);model=self.model
+                        self.model=WhisperModel(whisper_path(),local_files_only=True,device='cpu',compute_type='int8',cpu_threads=5);model=self.model
                     continue
                 if not text or stop.is_set():continue
                 try:translated=self.translator.translate(text,target,'voice',source or (info.language if info.language in ('ru','en') else None))
@@ -193,7 +193,7 @@ class App(StudioUI, QWidget):
         if not self.model_btn.isEnabled():return
         model=self.model.currentText();self.model_btn.setEnabled(False)
         def run():
-            try:ensure_ollama();pull_model(model,self.bus.status.emit);self.bus.status.emit(L('Model ready'))
+            try:ensure_engine();pull_model(model,self.bus.status.emit);self.bus.status.emit(L('Model ready'))
             except Exception as e:self.bus.error.emit(str(e))
             finally:self.bus.action.emit('model_ready')
         threading.Thread(target=run,daemon=True).start()
