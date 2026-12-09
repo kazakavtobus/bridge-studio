@@ -3,13 +3,14 @@ import sys, os, time, threading, queue, ctypes, traceback, json
 from pathlib import Path
 from datetime import datetime
 from PySide6.QtCore import Qt, QObject, Signal, QTimer, QSize, QPropertyAnimation, QEasingCurve, QUrl
-from PySide6.QtGui import QFont, QTextCursor, QCursor, QFontMetrics, QIcon, QDesktopServices
-from PySide6.QtWidgets import (QApplication,QWidget,QLabel,QPushButton,QComboBox,QVBoxLayout,QHBoxLayout,QGridLayout,QTextEdit,QPlainTextEdit,QTabWidget,QFrame,QCheckBox,QSpinBox,QDoubleSpinBox,QMessageBox)
+from PySide6.QtGui import QFont, QTextCursor, QCursor, QFontMetrics, QIcon, QDesktopServices, QColor, QPainter, QPen, QTextLayout, QTextOption, QTextCharFormat
+from PySide6.QtWidgets import (QApplication,QWidget,QLabel,QPushButton,QComboBox,QVBoxLayout,QHBoxLayout,QGridLayout,QTextEdit,QPlainTextEdit,QTabWidget,QFrame,QCheckBox,QSpinBox,QDoubleSpinBox,QMessageBox,QGraphicsDropShadowEffect)
 from core import Translator, Segmenter, profile, put_latest, segment_expired
 from fast_mt import FastTranslator
 import logging
-from release import VERSION, check_release
-from runtime import ensure_engine, require_model, pull_model, asset_path, configure_logging, whisper_path, engine_backend, configure_cuda
+import process_audio
+from release import VERSION, check_release, download_update, launch_update
+from runtime import ensure_engine, require_model, pull_model, asset_path, configure_logging, whisper_path, engine_backend, configure_cuda, stop_engine
 from design import StudioUI, icon
 
 TITLE='Bridge • Discord Translator'
@@ -19,8 +20,25 @@ SETTINGS=HOME/'settings.json'
 STYLE='''QWidget {background:#12141a;color:#eef0f5;font-family:"Segoe UI";font-size:14px;} QLabel {background:transparent;} QFrame#panel {background:#1b1e27;border:1px solid #2c303c;border-radius:12px;} QPushButton {background:#303647;border:1px solid #41495d;border-radius:8px;padding:10px 14px;font-weight:600;} QPushButton:hover {background:#3a4358;} QPushButton:disabled {color:#687080;background:#20232b;} QPushButton#primary {background:#6869e8;border:1px solid #7778f5;color:white;} QPushButton#primary:hover {background:#797bf5;} QComboBox,QSpinBox,QDoubleSpinBox,QPlainTextEdit,QTextEdit {background:#191c24;border:1px solid #353b49;border-radius:8px;padding:7px;selection-background-color:#6869e8;} QComboBox::drop-down {border:0;width:25px;} QTabWidget::pane {border:0;} QTabBar::tab {padding:10px 16px;color:#a6aebf;background:#191c24;border-radius:7px;margin-right:4px;} QTabBar::tab:selected {background:#303647;color:#fff;} QCheckBox {spacing:8px;} QCheckBox::indicator {width:17px;height:17px;}'''
 
 class Bus(QObject):
-    status=Signal(str); voice=Signal(int,str,str); partial=Signal(int,str,str); performance=Signal(int,object); text=Signal(str,str,str); release=Signal(object); devices=Signal(object)
+    status=Signal(str); voice=Signal(int,str,str); partial=Signal(int,str,str); performance=Signal(int,object); text=Signal(str,str,str); release=Signal(object); devices=Signal(object); update_progress=Signal(int); update_ready=Signal(object)
     action=Signal(str); error=Signal(str); audio=Signal(float); voice_done=Signal(int)
+
+class CaptionLabel(QLabel):
+    def __init__(self):
+        super().__init__();self.outline=0;self.caption_color=QColor('white')
+    def paintEvent(self,event):
+        p=QPainter(self);p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r=self.contentsRect();layout=QTextLayout(self.text(),self.font());opt=QTextOption();opt.setAlignment(Qt.AlignmentFlag.AlignHCenter);opt.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere);layout.setTextOption(opt)
+        fmt=QTextCharFormat();fmt.setForeground(self.caption_color)
+        if self.outline:fmt.setTextOutline(QPen(QColor(0,0,0,240),self.outline,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap,Qt.PenJoinStyle.RoundJoin))
+        fr=QTextLayout.FormatRange();fr.start=0;fr.length=len(self.text().encode('utf-16-le'))//2;fr.format=fmt;layout.setFormats([fr])
+        from PySide6.QtCore import QPointF
+        layout.beginLayout();y=0
+        while True:
+            line=layout.createLine()
+            if not line.isValid():break
+            line.setLineWidth(r.width());line.setPosition(QPointF(0,y));y+=line.height()
+        layout.endLayout();layout.draw(p,QPointF(r.x(),r.y()+max(0,(r.height()-y)/2)));p.end()
 
 class Overlay(QWidget):
     """Independent, non-activating, mouse-transparent subtitle window."""
@@ -31,7 +49,7 @@ class Overlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         outer=QVBoxLayout(self);outer.setContentsMargins(0,0,0,0)
         self.frame=QFrame();self.frame.setObjectName('captionFrame');self.layout_=QVBoxLayout(self.frame);self.layout_.setContentsMargins(24,12,24,12);self.layout_.setSpacing(5)
-        self.ru=QLabel();self.en=QLabel()
+        self.ru=CaptionLabel();self.en=CaptionLabel()
         for w in (self.ru,self.en):
             w.setTextFormat(Qt.TextFormat.PlainText);w.setWordWrap(True);w.setAlignment(Qt.AlignmentFlag.AlignCenter);self.layout_.addWidget(w)
         outer.addWidget(self.frame)
@@ -42,23 +60,31 @@ class Overlay(QWidget):
         if self._dismissing:self.hide()
     def fade_out(self):
         if not self.isVisible():return
+        if not getattr(self,'fade',True):self.hide();return
         self.animation.stop();self._dismissing=True;self.animation.setDuration(240);self.animation.setStartValue(self.windowOpacity());self.animation.setEndValue(0.0);self.animation.start()
     def hideEvent(self,event):
         self.timer.stop();self.animation.stop();self._dismissing=False;super().hideEvent(event)
-    def display(self,source,translation,kind='LIVE',seconds=9,screen_index=0,top=False,original=False,font_size=24,background=82):
+    def display(self,source,translation,kind='LIVE',seconds=9,screen_index=0,top=False,original=False,font_size=24,background=82,position=None,style='glass',text_opacity=100,color='#ffffff',weight=700,max_width=85,x=50,y=85,strength=3,fade=True):
         screens=QApplication.screens()
         if not screens or not translation.strip():return
         g=screens[min(max(screen_index,0),len(screens)-1)].availableGeometry()
         self.timer.stop();self.animation.stop();self._dismissing=False
         visible=self.isVisible();start=self.windowOpacity() if visible else 0.0
-        self.setStyleSheet(f'QWidget{{background:transparent;}} QFrame#captionFrame{{background:rgba(15,15,17,{round(background*255/100)});border:1px solid rgba(255,255,255,24);border-radius:18px;}} QLabel{{border:0;background:transparent;}}')
-        self.ru.setStyleSheet(f'color:#fafafa;font-family:"Segoe UI Variable","Segoe UI";font-size:{font_size}px;font-weight:600;')
-        self.en.setStyleSheet('color:#b4b4bd;font-family:"Segoe UI";font-size:14px;')
+        self.fade=fade
+        bg=round(background*255/100) if style=='glass' else 0
+        self.setStyleSheet(f'QWidget{{background:transparent;}} QFrame#captionFrame{{background:rgba(23,16,35,{bg});border:1px solid rgba(255,255,255,{24 if bg else 0});border-radius:18px;}} QLabel{{border:0;background:transparent;}}')
+        for w,size in ((self.ru,font_size),(self.en,max(12,round(font_size*.65)))):
+            w.setStyleSheet(f'font-family:"Segoe UI Variable","Segoe UI";font-size:{size}px;font-weight:{weight};')
+            c=QColor(color);c.setAlpha(round(255*text_opacity/100));w.caption_color=c;w.outline=strength if style=='outline' else 0;w.setGraphicsEffect(None)
+            if style=='shadow':
+                e=QGraphicsDropShadowEffect(w);e.setColor(QColor(0,0,0,240));e.setBlurRadius(strength*3+2);e.setOffset(0,2);w.setGraphicsEffect(e)
         self.ru.setText(translation);self.en.setText(source);self.en.setVisible(original and bool(source))
-        maximum=min(1000,int(g.width()*.86));natural=max(QFontMetrics(self.ru.font()).horizontalAdvance(line) for line in translation.splitlines() or [''])
+        maximum=max(200,int(g.width()*max_width/100));natural=max(QFontMetrics(self.ru.font()).horizontalAdvance(line) for line in translation.splitlines() or [''])
         if original and source:natural=max(natural,max(QFontMetrics(self.en.font()).horizontalAdvance(line) for line in source.splitlines()))
         width=min(maximum,max(min(200,maximum),natural+52));self.setFixedWidth(width)
-        self.layout_.activate();self.adjustSize();self.resize(width,self.sizeHint().height());self.move(g.x()+(g.width()-width)//2,g.y()+34 if top else g.bottom()-self.height()-42)
+        self.layout_.activate();self.adjustSize();self.resize(width,self.sizeHint().height());position=position or ('top' if top else 'bottom');left=g.x()+(g.width()-width)//2;yy=g.y()+34 if position=='top' else g.y()+(g.height()-self.height())//2 if position=='center' else g.bottom()-self.height()-42
+        if position=='custom':left=g.x()+round((g.width()-width)*x/100);yy=g.y()+round(max(0,g.height()-self.height())*y/100)
+        self.move(left,max(g.y(),yy))
         self.setWindowOpacity(start);self.show();self.raise_()
         if sys.platform=='win32':
             # Keep the independent tool window above ordinary windows, without stealing focus.
@@ -67,7 +93,7 @@ class Overlay(QWidget):
             setpos.argtypes=[wintypes.HWND,wintypes.HWND,ctypes.c_int,ctypes.c_int,ctypes.c_int,ctypes.c_int,ctypes.c_uint]
             setpos.restype=wintypes.BOOL
             setpos(wintypes.HWND(int(self.winId())),wintypes.HWND(-1),0,0,0,0,0x0001|0x0002|0x0010)
-        if start<.99:
+        if fade and start<.99:
             self.animation.setDuration(190);self.animation.setStartValue(start);self.animation.setEndValue(1.0);self.animation.start()
         else:self.setWindowOpacity(1.0)
         self.timer.start(seconds*1000)
@@ -79,7 +105,7 @@ class AudioEngine:
         with p.PyAudio() as pa:
             default=pa.get_default_wasapi_loopback()['index']
             return [(int(d['index']),d['name'],int(d['index'])==default) for d in pa.get_loopback_device_info_generator()]
-    def run(self,stop,generation,device,modelname,gpu,threshold,source,target,mode):
+    def run(self,stop,generation,device,modelname,gpu,threshold,source,target,mode,application=None):
         cfg=profile(mode);q=queue.Queue(maxsize=2);phrases=queue.Queue(maxsize=2);dropped=[0,0]
         def capture():
             try:
@@ -87,6 +113,15 @@ class AudioEngine:
                 import pyaudiowpatch as p
                 from scipy.signal import resample_poly
                 from math import gcd
+                if application:
+                    seg=Segmenter(process_audio.RATE,threshold=threshold,min_sec=cfg['min_sec'],max_sec=cfg['max_sec'],silence=cfg['silence'])
+                    def receive(data):
+                        a=np.frombuffer(data,dtype=np.int16).astype(np.float32).reshape(-1,2).mean(axis=1)/32768
+                        self.bus.audio.emit(float(np.sqrt(np.mean(a*a))))
+                        out=seg.push(a)
+                        if out is not None and put_latest(q,(out,time.monotonic())):dropped[0]+=1
+                    process_audio.capture(application,stop,receive,lambda active:self.bus.status.emit((L('Слушаю: ') if active else L('Waiting for application: '))+application))
+                    return
                 with p.PyAudio() as pa:
                     d=pa.get_default_wasapi_loopback() if device is None else pa.get_device_info_by_index(device)
                     rate=int(d['defaultSampleRate']);ch=int(d['maxInputChannels']);n=max(256,int(rate*.05));seg=Segmenter(rate,threshold=threshold,min_sec=cfg['min_sec'],max_sec=cfg['max_sec'],silence=cfg['silence'])
@@ -162,8 +197,10 @@ class AudioEngine:
                     self.model_key=key
                 model=self.model
             if stop.is_set():return
-            with p.PyAudio() as pa:
-                d=pa.get_default_wasapi_loopback() if device is None else pa.get_device_info_by_index(device);rate=int(d['defaultSampleRate']);device=int(d['index'])
+            if application:rate=process_audio.RATE
+            else:
+                with p.PyAudio() as pa:
+                    d=pa.get_default_wasapi_loopback() if device is None else pa.get_device_info_by_index(device);rate=int(d['defaultSampleRate']);device=int(d['index'])
             worker=threading.Thread(target=capture,daemon=True);worker.start()
             threading.Thread(target=translate_worker,daemon=True).start()
             while not stop.is_set():
@@ -192,28 +229,40 @@ class AudioEngine:
 class App(StudioUI, QWidget):
     def __init__(self):
         super().__init__();self.setWindowTitle('Bridge Studio');self.setWindowIcon(QIcon(str(asset_path('bridge.ico'))));self.setWindowFlag(Qt.WindowType.FramelessWindowHint,True);self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground,True)
-        self.bus=Bus();self.translator=Translator();self.engine=AudioEngine(self.bus,self.translator);self.overlay=Overlay();self.voice_stop=None;self.voice_gen=0;self.manual_busy=False;self.hotkeys=[];self.last_audio=0;self.update_url=None;self.loading_devices=False
+        self.bus=Bus();self.translator=Translator();self.engine=AudioEngine(self.bus,self.translator);self.overlay=Overlay();self.voice_stop=None;self.voice_gen=0;self.manual_busy=False;self.hotkeys=[];self.last_audio=0;self.update_url=None;self.update_info=None;self.updating=False;self.loading_devices=False
         try:self.settings=json.loads(SETTINGS.read_text(encoding='utf-8'))
         except Exception:self.settings={}
         self.ui();self.bind();QTimer.singleShot(100,self.load_devices);QTimer.singleShot(150,self.register_hotkeys)
     def bind(self):
-        b=self.bus;b.status.connect(self.status.setText);b.error.connect(lambda x:self.status.setText('⚠ '+x));b.voice.connect(self.on_voice);b.partial.connect(self.on_partial);b.performance.connect(self.on_performance);b.text.connect(self.on_text);b.action.connect(self.on_action);b.voice_done.connect(self.on_voice_done);b.audio.connect(self.on_audio);b.release.connect(self.on_release);b.devices.connect(self.on_devices)
+        b=self.bus;b.status.connect(self.status.setText);b.error.connect(lambda x:self.status.setText('⚠ '+x));b.voice.connect(self.on_voice);b.partial.connect(self.on_partial);b.performance.connect(self.on_performance);b.text.connect(self.on_text);b.action.connect(self.on_action);b.voice_done.connect(self.on_voice_done);b.audio.connect(self.on_audio);b.release.connect(self.on_release);b.devices.connect(self.on_devices);b.update_progress.connect(self.on_update_progress);b.update_ready.connect(self.on_update_ready)
     def change_model(self,x):self.translator.model=x
     def load_devices(self):
         if self.loading_devices:return
         self.loading_devices=True;self.refresh.setEnabled(False)
         def run():
-            try:self.bus.devices.emit(self.engine.devices())
+            try:self.bus.devices.emit((self.engine.devices(),process_audio.applications()))
             except Exception as e:self.bus.devices.emit(str(e))
         threading.Thread(target=run,daemon=True).start()
     def on_devices(self,items):
         self.loading_devices=False;self.refresh.setEnabled(self.voice_stop is None)
         if isinstance(items,str):self.status.setText('Audio: '+items);return
+        items,apps=items
+        old_app=self.application.currentData() or self.settings.get('application');self.application.clear();self.application.addItem(L('All system audio'),None)
+        for name,title in apps:self.application.addItem(title,name)
+        if old_app and self.application.findData(old_app)<0 and process_audio.supported():self.application.addItem(old_app+' · '+L('Not running'),old_app)
+        self.application.setCurrentIndex(max(0,self.application.findData(old_app)))
+        self.application.setEnabled(self.voice_stop is None and process_audio.supported());self.device.setEnabled(self.voice_stop is None and not self.application.currentData())
         old=self.device.currentData();self.device.clear();self.device.addItem(L('Default output'),None)
         for i,name,default in items:self.device.addItem(name,i)
         self.device.setCurrentIndex(max(0,self.device.findData(old)))
     def check_updates(self):
-        if self.update_url:QDesktopServices.openUrl(QUrl(self.update_url));return
+        if self.updating:return
+        if self.update_info:
+            self.updating=True;self.update_btn.setEnabled(False);self.update_progress.setVisible(True);self.update_progress.setValue(0)
+            def fetch():
+                try:self.bus.update_ready.emit(download_update(self.update_info,self.bus.update_progress.emit))
+                except Exception as e:self.bus.update_ready.emit({'error':str(e)})
+            threading.Thread(target=fetch,daemon=True).start();return
         self.update_btn.setEnabled(False);self.update_btn.setText(L('Checking…'))
         def run():
             try:self.bus.release.emit(check_release())
@@ -223,8 +272,17 @@ class App(StudioUI, QWidget):
         self.update_btn.setEnabled(True);self.update_btn.setText(L('Check for updates'))
         if 'error' in result:self.status.setText(result['error']);return
         if result.get('url'):
-            self.update_url=result['url'];self.update_btn.setText('Download '+result['version']);self.status.setText('Update available: '+result['version'])
+            self.update_info=result;self.update_btn.setText(L('Install update')+' '+result['version']);self.status.setText(L('Update available: ')+result['version'])
         else:self.status.setText(L('Bridge is up to date.'))
+    def on_update_progress(self,percent):
+        self.update_progress.setValue(percent);self.update_btn.setText(L('Downloading update')+f' {percent}%')
+    def on_update_ready(self,result):
+        self.updating=False;self.update_btn.setEnabled(True);self.update_btn.setText(L('Install update'))
+        if isinstance(result,dict):self.status.setText(result['error']);return
+        try:
+            if self.voice_stop:self.voice_stop.set()
+            stop_engine();launch_update(result);self.close();QApplication.quit()
+        except Exception as e:self.status.setText(str(e))
     def prepare_model(self):
         if not self.model_btn.isEnabled():return
         model=self.translator.model;self.model_btn.setEnabled(False)
@@ -243,13 +301,13 @@ class App(StudioUI, QWidget):
         if self.voice_stop is not None:
             self.voice_stop.set();self.voice_btn.setEnabled(False);self.status.setText(L('Останавливаю голосовой перевод…'));self.overlay.hide();self.update_voice_ui();return
         if self.source.currentData()==self.target.currentData():self.status.setText(L('Choose different languages'));return
-        self.source.setEnabled(False);self.target.setEnabled(False);self.swap_voice.setEnabled(False);self.voice_gen+=1;self.voice_stop=threading.Event();self.voice_btn.setText(L('Стоп'));self.refresh.setEnabled(False);self.device.setEnabled(False);self.gpu.setEnabled(False);self.speed.setEnabled(False);self.performance_label.setText(L('Measuring…'));self.update_voice_ui()
-        args=(self.voice_stop,self.voice_gen,self.device.currentData(),'small',self.gpu.isChecked(),self.threshold.value(),self.source.currentData(),self.target.currentData(),self.speed.currentData());threading.Thread(target=self.engine.run,args=args,daemon=True).start()
+        self.source.setEnabled(False);self.target.setEnabled(False);self.swap_voice.setEnabled(False);self.voice_gen+=1;self.voice_stop=threading.Event();self.voice_btn.setText(L('Стоп'));self.refresh.setEnabled(False);self.application.setEnabled(False);self.device.setEnabled(False);self.gpu.setEnabled(False);self.speed.setEnabled(False);self.performance_label.setText(L('Measuring…'));self.update_voice_ui()
+        args=(self.voice_stop,self.voice_gen,self.device.currentData(),'small',self.gpu.isChecked(),self.threshold.value(),self.source.currentData(),self.target.currentData(),self.speed.currentData(),self.application.currentData());threading.Thread(target=self.engine.run,args=args,daemon=True).start()
     def on_voice_done(self,gen):
         if gen!=self.voice_gen:return
-        self.voice_stop=None;self.source.setEnabled(True);self.target.setEnabled(True);self.swap_voice.setEnabled(True);self.voice_btn.setText(L('Начать'));self.voice_btn.setEnabled(True);self.refresh.setEnabled(not self.loading_devices);self.device.setEnabled(True);self.gpu.setEnabled(True);self.speed.setEnabled(True);self.meter.setText('Уровень звука: —');self.update_voice_ui()
+        self.voice_stop=None;self.source.setEnabled(True);self.target.setEnabled(True);self.swap_voice.setEnabled(True);self.voice_btn.setText(L('Начать'));self.voice_btn.setEnabled(True);self.refresh.setEnabled(not self.loading_devices);self.application.setEnabled(process_audio.supported());self.device.setEnabled(not self.application.currentData());self.gpu.setEnabled(True);self.speed.setEnabled(True);self.meter.setText('Уровень звука: —');self.update_voice_ui()
         if self.status.text().startswith(L('Останавливаю')):self.status.setText(L('Голосовой перевод остановлен.'))
-    def display(self,src,dst,kind):self.overlay.display(src,dst,kind,self.duration.value(),self.screen.currentIndex(),self.top.isChecked(),self.original.isChecked(),self.subtitle_size.value(),self.subtitle_opacity.value())
+    def display(self,src,dst,kind):self.overlay.display(src,dst,kind,self.duration.value(),self.screen.currentIndex(),False,self.original.isChecked(),self.subtitle_size.value(),self.subtitle_opacity.value(),position=self.position.currentData(),style=self.subtitle_style.currentData(),text_opacity=self.text_opacity.value(),color=self.subtitle_color.currentData(),weight=self.subtitle_weight.currentData(),max_width=self.subtitle_width.value(),x=self.subtitle_x.value(),y=self.subtitle_y.value(),strength=self.subtitle_effect.value(),fade=self.subtitle_fade.isChecked())
     def current_voice(self,gen):
         return gen==self.voice_gen and self.voice_stop is not None and not self.voice_stop.is_set()
     def on_partial(self,gen,src,dst):
@@ -318,7 +376,7 @@ class App(StudioUI, QWidget):
             for h in self.hotkeys:keyboard.remove_hotkey(h)
         except Exception:pass
         self.overlay.close()
-        try:SETTINGS.write_text(json.dumps({'model':self.translator.model,'whisper':'small','gpu':self.gpu.isChecked(),'gpu_v6':self.gpu.isChecked(),'threshold':self.threshold.value(),'screen':self.screen.currentIndex(),'top':self.top.isChecked(),'original':self.original.isChecked(),'duration':self.duration.value(),'subtitle_size':self.subtitle_size.value(),'subtitle_opacity':self.subtitle_opacity.value(),'source':self.source.currentData(),'target':self.target.currentData(),'text_source':self.text_source.currentData(),'text_target':self.text_target.currentData(),'speed':self.speed.currentData(),'theme':self.theme,'show_overlay':self.show_overlay.isChecked()},ensure_ascii=False),encoding='utf-8')
+        try:SETTINGS.write_text(json.dumps({'model':self.translator.model,'whisper':'small','application':self.application.currentData(),'gpu':self.gpu.isChecked(),'gpu_v6':self.gpu.isChecked(),'threshold':self.threshold.value(),'screen':self.screen.currentIndex(),'position':self.position.currentData(),'subtitle_style':self.subtitle_style.currentData(),'text_opacity':self.text_opacity.value(),'subtitle_color':self.subtitle_color.currentData(),'subtitle_weight':self.subtitle_weight.currentData(),'subtitle_width':self.subtitle_width.value(),'subtitle_x':self.subtitle_x.value(),'subtitle_y':self.subtitle_y.value(),'subtitle_effect':self.subtitle_effect.value(),'subtitle_fade':self.subtitle_fade.isChecked(),'original':self.original.isChecked(),'duration':self.duration.value(),'subtitle_size':self.subtitle_size.value(),'subtitle_opacity':self.subtitle_opacity.value(),'source':self.source.currentData(),'target':self.target.currentData(),'text_source':self.text_source.currentData(),'text_target':self.text_target.currentData(),'speed':self.speed.currentData(),'theme':self.theme,'show_overlay':self.show_overlay.isChecked()},ensure_ascii=False),encoding='utf-8')
         except Exception:pass
         event.accept()
 

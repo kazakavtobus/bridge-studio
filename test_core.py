@@ -38,11 +38,11 @@ class Tests(TestCase):
             self.assertEqual(call.call_count,1)
     def test_release(self):
         from release import REPO,parse_release
-        url=f'https://github.com/{REPO}/releases/download/v0.7.0/Bridge-Setup-0.7.0.exe'
-        self.assertEqual(parse_release({'tag_name':'v0.7.0','assets':[{'name':'Bridge-Setup-0.7.0.exe','browser_download_url':url}]})['url'],url)
+        url=f'https://github.com/{REPO}/releases/download/v0.8.0/Bridge-Setup-0.8.0.exe'
+        self.assertEqual(parse_release({'tag_name':'v0.8.0','assets':[{'name':'Bridge-Setup-0.8.0.exe','browser_download_url':url}]})['url'],url)
         self.assertEqual(parse_release({'tag_name':'v0.5.0'}),{})
-        self.assertEqual(parse_release({'tag_name':'v0.7.0','prerelease':True}),{})
-        with self.assertRaises(RuntimeError):parse_release({'tag_name':'v0.7.0','assets':[{'name':'Bridge-Setup-0.7.0.exe','browser_download_url':'https://example.com/evil.exe'}]})
+        self.assertEqual(parse_release({'tag_name':'v0.8.0','prerelease':True}),{})
+        with self.assertRaises(RuntimeError):parse_release({'tag_name':'v0.8.0','assets':[{'name':'Bridge-Setup-0.8.0.exe','browser_download_url':'https://example.com/evil.exe'}]})
     def test_segmentation(self):
         seg=Segmenter(1000)
         for _ in range(3):self.assertIsNone(seg.push(np.zeros(100,dtype=np.float32)))

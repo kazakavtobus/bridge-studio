@@ -8,7 +8,7 @@ on:
         default: false
   push:
     branches: [main]
-    paths: [release.py, fast_mt.py, build_opus.py, build_cuda.py, model_setup.py, test_model_setup.py, test_core.py, smoke_test.py, build_models.py, installer.iss, runtime.py, core.py, app.py, design.py, language.py, requirements.txt, '.github/workflows/windows.yml']
+    paths: [process_audio.py, process_capture.cpp, ui_smoke.py, release.py, fast_mt.py, build_opus.py, build_cuda.py, model_setup.py, test_model_setup.py, test_core.py, smoke_test.py, build_models.py, installer.iss, runtime.py, core.py, app.py, design.py, language.py, requirements.txt, '.github/workflows/windows.yml']
     tags: ['v*.*.*']
 permissions:
   contents: read
@@ -29,7 +29,19 @@ jobs:
         run: |
           python -m pip install -r requirements.txt pyinstaller
           python -m unittest -v
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          python ui_smoke.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m py_compile app.py design.py runtime.py release.py core.py build_models.py smoke_test.py model_setup.py fast_mt.py build_opus.py build_cuda.py
+      - name: Build native process audio helper
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'MSVC not installed' }
+          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          cl.exe /nologo /std:c++17 /EHsc /O2 /MT process_capture.cpp /Fe:assets\bridge-capture.exe /link ole32.lib mmdevapi.lib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Fetch and verify bundled model assets
         run: python build_models.py
       - name: Convert pinned OPUS models (build-only environment)
@@ -120,5 +132,5 @@ jobs:
           $files = (Get-ChildItem output -File).FullName
           $setup = Get-ChildItem output/Bridge-Setup-*.exe | Select-Object -First 1
           $tag = 'v' + ($setup.BaseName -replace '^Bridge-Setup-','')
-          gh release create $tag $files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "Bridge Studio $tag" --notes 'Fast offline OPUS-MT subtitles in both directions, Qwen 7B retained for quality and text, NVIDIA runtime bundled, model warmup and stale-queue control. Actual speed depends on hardware.'
+          gh release create $tag $files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "Bridge Studio $tag" --notes 'Glass-style UI, application-specific WASAPI loopback, subtitle appearance and positioning, verified in-app updates. Original local models and CUDA translation engine retained.'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
