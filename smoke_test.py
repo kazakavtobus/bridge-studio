@@ -13,6 +13,6 @@ def run():
         b=t.translate('Привет, как дела?','en',source='ru')
         assert any('\u0400'<=c<='\u04ff' for c in a),a
         assert b and any('a'<=c.lower()<='z' for c in b) and not any('\u0400'<=c<='\u04ff' for c in b),b
-        print(a,b)
+        print('Translation checks passed (RU and EN).')
     finally:stop_engine()
 if __name__=='__main__':run()

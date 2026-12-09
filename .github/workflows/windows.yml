@@ -8,16 +8,19 @@ on:
         default: false
   push:
     branches: [main]
-    paths: [release.py]
+    paths: [release.py, smoke_test.py, build_models.py, installer.iss, runtime.py, core.py, app.py, design.py, language.py, requirements.txt, '.github/workflows/windows.yml']
     tags: ['v*.*.*']
 permissions:
   contents: read
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
           architecture: x64
