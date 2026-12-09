@@ -251,14 +251,14 @@ class App(StudioUI, QWidget):
         self.loading_devices=False;self.refresh.setEnabled(self.voice_stop is None)
         if isinstance(items,str):self.status.setText('Audio: '+items);return
         items,apps=items
-        old_app=self.application.currentData() if getattr(self,'_sources_loaded',False) else self.settings.get('application');self._sources_loaded=True;self.application.clear();self.application.addItem(L('All system audio'),None)
-        for name,title in apps:self.application.addItem(title,name)
+        old_app=self.application.currentData() if getattr(self,'_sources_loaded',False) else self.settings.get('application');self._sources_loaded=True;self.application.clear();self.application.addItem(icon('audio','#d3b1ff',16),L('All system audio'),None)
+        for name,title in apps:self.application.addItem(icon('audio','#c5a5ff',16),title,name)
         if old_app and self.application.findData(old_app)<0 and process_audio.supported():self.application.addItem(old_app+' · '+L('Not running'),old_app)
         self.application.setCurrentIndex(max(0,self.application.findData(old_app)))
-        self.application.setEnabled(self.voice_stop is None and process_audio.supported());self.device.setEnabled(self.voice_stop is None and not self.application.currentData())
-        old=self.device.currentData();self.device.clear();self.device.addItem(L('Default output'),None)
+        self.application.setEnabled(self.voice_stop is None and process_audio.supported());self.device.setEnabled(self.voice_stop is None and not self.application.currentData());self.device.setting_row.setVisible(not self.application.currentData())
+        old=self.device.currentText() if getattr(self,'_device_loaded',False) and self.device.currentData() is not None else self.settings.get('capture_device_name') if not getattr(self,'_device_loaded',False) else None;self._device_loaded=True;self.device.clear();self.device.addItem(L('Default output'),None)
         for i,name,default in items:self.device.addItem(name,i)
-        self.device.setCurrentIndex(max(0,self.device.findData(old)))
+        self.device.setCurrentIndex(max(0,self.device.findText(old))) if old else self.device.setCurrentIndex(0)
     def check_updates(self):
         if self.updating:return
         if self.update_info:
@@ -319,14 +319,14 @@ class App(StudioUI, QWidget):
     def on_performance(self,gen,data):
         if not self.current_voice(gen):return
         backend=data.get('engine') or '—'
-        self.latency_value.setText(f"{data['total_ms']} ms");self.backend_value.setText(data['asr']+' · '+backend);self.drop_value.setText(str(data['dropped']))
+        self.latency_value.setText(f"{data['total_ms']} ms");self.backend_value.setText(data['asr']+' · '+backend);self.drop_value.setText(str(data['dropped']));self.latency_chart.append(data['total_ms']);self.drop_chart.append(data['dropped'])
         self.performance_label.setText(
             f"Whisper {data['asr']} · {backend}\n"
             f"{L('Recognition')}: {data['asr_ms']} ms · {L('Translation')}: {data['translation_ms']} ms\n"
             f"{L('After speech')}: {data['total_ms']} ms · {L('Dropped segments')}: {data['dropped']}")
     def on_voice(self,gen,src,dst):
         if not self.current_voice(gen):return
-        self.history.add_entry(f'{datetime.now():%H:%M:%S}',src,dst)
+        self.history.add_entry(f'{datetime.now():%H:%M:%S}',src,dst,self.source.currentData(),self.target.currentData())
         if self.show_overlay.isChecked():self.display(src,dst,'LIVE')
     def translate_box(self):self.manual(self.input.toPlainText(),self.text_target.currentData(),False,self.text_source.currentData())
     def manual(self,src,target,copy,source=None):
@@ -381,7 +381,7 @@ class App(StudioUI, QWidget):
             for h in self.hotkeys:keyboard.remove_hotkey(h)
         except Exception:pass
         self.overlay.close()
-        try:SETTINGS.write_text(json.dumps({'model':self.translator.model,'whisper':'small','application':self.application.currentData(),'gpu':self.gpu.isChecked(),'gpu_v6':self.gpu.isChecked(),'threshold':self.threshold.value(),'screen':self.screen.currentIndex(),'position':self.position.currentData(),'subtitle_style':self.subtitle_style.currentData(),'text_opacity':self.text_opacity.value(),'subtitle_color':self.subtitle_color.currentData(),'subtitle_weight':self.subtitle_weight.currentData(),'subtitle_width':self.subtitle_width.value(),'subtitle_x':self.subtitle_x.value(),'subtitle_y':self.subtitle_y.value(),'subtitle_effect':self.subtitle_effect.value(),'subtitle_fade':self.subtitle_fade.isChecked(),'original':self.original.isChecked(),'duration':self.duration.value(),'subtitle_size':self.subtitle_size.value(),'subtitle_opacity':self.subtitle_opacity.value(),'source':self.source.currentData(),'target':self.target.currentData(),'text_source':self.text_source.currentData(),'text_target':self.text_target.currentData(),'speed':self.speed.currentData(),'theme':self.theme,'show_overlay':self.show_overlay.isChecked()},ensure_ascii=False),encoding='utf-8')
+        try:SETTINGS.write_text(json.dumps({'model':self.translator.model,'whisper':'small','application':self.application.currentData(),'capture_device_name':self.device.currentText() if self.device.currentData() is not None else None,'gpu':self.gpu.isChecked(),'gpu_v6':self.gpu.isChecked(),'threshold':self.threshold.value(),'screen':self.screen.currentIndex(),'position':self.position.currentData(),'subtitle_style':self.subtitle_style.currentData(),'text_opacity':self.text_opacity.value(),'subtitle_color':self.subtitle_color.currentData(),'subtitle_weight':self.subtitle_weight.currentData(),'subtitle_width':self.subtitle_width.value(),'subtitle_x':self.subtitle_x.value(),'subtitle_y':self.subtitle_y.value(),'subtitle_effect':self.subtitle_effect.value(),'subtitle_fade':self.subtitle_fade.isChecked(),'original':self.original.isChecked(),'duration':self.duration.value(),'subtitle_size':self.subtitle_size.value(),'subtitle_opacity':self.subtitle_opacity.value(),'source':self.source.currentData(),'target':self.target.currentData(),'text_source':self.text_source.currentData(),'text_target':self.text_target.currentData(),'speed':self.speed.currentData(),'theme':self.theme,'show_overlay':self.show_overlay.isChecked()},ensure_ascii=False),encoding='utf-8')
         except Exception:pass
         event.accept()
 

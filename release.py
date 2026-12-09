@@ -1,7 +1,7 @@
 """User-initiated updates from the official GitHub release, checksum verified."""
 import json,re,urllib.request,urllib.error,hashlib,os,sys,subprocess,tempfile,base64,shutil
 from pathlib import Path
-VERSION='0.7.1'
+VERSION='0.7.2'
 REPO='kazakavtobus/bridge-studio'
 def version_tuple(s):
     m=re.fullmatch(r'v?(\d+)\.(\d+)\.(\d+)',s)

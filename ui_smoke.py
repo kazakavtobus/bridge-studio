@@ -21,8 +21,16 @@ with tempfile.TemporaryDirectory() as td:
     from PySide6.QtTest import QTest
     QTest.qWait(300);window.grab().save(str(shots/'01-voice.png'))
     assert window.grab().toImage().pixelColor(230,90).alpha()==255
+    assert not window.device.isVisible()
+    assert window.application.isVisible()
+    window.history.add_entry('14:28:07','Can we play tonight?','Сыграем сегодня вечером?','en','ru')
+    window.history.add_entry('14:28:21','Sure, I will be online.','Конечно, я буду онлайн.','en','ru')
+    window.latency_chart.append(125);window.latency_chart.append(110);window.latency_chart.append(132)
+    QTest.qWait(100);window.grab().save(str(shots/'01b-dialog-test.png'))
+    window.history.clear()
     window.tabs.setCurrentIndex(2)
     app.processEvents()
+    assert window.device.setting_row.isVisible()
     assert not hasattr(window,'whisper')
     assert not hasattr(window,'model')
     window.threshold.setValue(.015)
