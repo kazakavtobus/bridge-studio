@@ -9,3 +9,6 @@ Model licenses: Qwen2.5-7B Instruct (Apache-2.0), Whisper (MIT); llama.cpp (MIT)
 
 ## 0.5.2 performance
 Choose Instant, Balanced (default), or Quality under Settings before starting voice translation. Fast and balanced modes stream subtitles, and recognition and translation run concurrently. Diagnostics display the actual Whisper backend, Qwen server backend (Vulkan or CPU), recognition time, translation time, and delay since the audio segment closed. Under sustained overload old queued segments may be dropped to keep subtitles current; a counter reports this. CUDA for Whisper remains optional and requires compatible NVIDIA libraries; the CPU fallback is automatic. No specific latency is guaranteed.
+
+## 0.5.3 installer
+Model files are verified and downloaded in a dedicated responsive window with progress, cancellation and retry. Existing correct files are reused, partial downloads resume when supported by the host. If preparation is interrupted, launch Bridge to resume. Internet is only needed to obtain missing files. The installer does not perform synchronous multi-gigabyte hashing in its wizard.

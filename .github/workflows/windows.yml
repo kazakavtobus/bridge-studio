@@ -8,7 +8,7 @@ on:
         default: false
   push:
     branches: [main]
-    paths: [release.py, test_core.py, smoke_test.py, build_models.py, installer.iss, runtime.py, core.py, app.py, design.py, language.py, requirements.txt, '.github/workflows/windows.yml']
+    paths: [release.py, model_setup.py, test_model_setup.py, test_core.py, smoke_test.py, build_models.py, installer.iss, runtime.py, core.py, app.py, design.py, language.py, requirements.txt, '.github/workflows/windows.yml']
     tags: ['v*.*.*']
 permissions:
   contents: read
@@ -29,7 +29,7 @@ jobs:
         run: |
           python -m pip install -r requirements.txt pyinstaller
           python -m unittest -v
-          python -m py_compile app.py design.py runtime.py release.py core.py build_models.py smoke_test.py
+          python -m py_compile app.py design.py runtime.py release.py core.py build_models.py smoke_test.py model_setup.py
       - name: Fetch and verify bundled model assets
         run: python build_models.py
       - name: Test real local models
@@ -49,6 +49,19 @@ jobs:
           & $iscc "/DAppVersion=$version" installer.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem output\*.exe | ForEach-Object { "$( (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower() )  $($_.Name)" | Set-Content ($_.FullName + '.sha256') }
+      - name: Install and verify actual packaged app
+        shell: pwsh
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP 'BridgeInstallSmoke'
+          $modelDir = Join-Path $dest 'models/qwen'
+          New-Item -ItemType Directory -Force $modelDir | Out-Null
+          Copy-Item models/qwen/*.gguf $modelDir
+          $setup = (Get-ChildItem output/Bridge-Setup-*.exe | Select-Object -First 1).FullName
+          $log = Join-Path $env:RUNNER_TEMP 'bridge-install.log'
+          $p = Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="'+$dest+'"'),('/LOG="'+$log+'"')) -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content $log -Tail 100; throw "Installer exit $($p.ExitCode)" }
+          if (!(Test-Path (Join-Path $modelDir '.verified'))) { throw 'Verified models marker missing' }
+          if (!(Test-Path (Join-Path $dest 'Bridge.exe'))) { throw 'Installed executable missing' }
       - uses: actions/upload-artifact@v4
         with:
           name: Bridge-Windows-Setup
@@ -72,5 +85,5 @@ jobs:
           $files = (Get-ChildItem output -File).FullName
           $setup = Get-ChildItem output/Bridge-Setup-*.exe | Select-Object -First 1
           $tag = 'v' + ($setup.BaseName -replace '^Bridge-Setup-','')
-          gh release create $tag $files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "Bridge Studio $tag" --notes 'Faster live subtitles: 3 speed modes, concurrent recognition and translation, streaming captions, and latency diagnostics. Qwen 7B and Whisper Small unchanged. One-click online installer; local translation afterwards.'
+          gh release create $tag $files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "Bridge Studio $tag" --notes 'Responsive model preparation with progress, cancellation, resumable downloads and verification. Qwen 7B and Whisper Small unchanged; local translation after setup.'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

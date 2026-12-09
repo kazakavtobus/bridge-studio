@@ -306,4 +306,9 @@ if __name__=='__main__':
     try:ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
     except Exception:pass
     configure_logging()
-    app=QApplication(sys.argv);app.setApplicationName(TITLE);app.setWindowIcon(QIcon(str(asset_path('bridge.ico'))));window=App();window.show();sys.exit(app.exec())
+    from model_setup import models_ready, prepare_dialog, prepare_silent
+    if '--prepare-models-silent' in sys.argv:sys.exit(prepare_silent())
+    app=QApplication([sys.argv[0]]);app.setApplicationName(TITLE);app.setWindowIcon(QIcon(str(asset_path('bridge.ico'))))
+    if '--prepare-models' in sys.argv:sys.exit(prepare_dialog())
+    if not models_ready() and prepare_dialog()!=0:sys.exit(2)
+    window=App();window.show();sys.exit(app.exec())
