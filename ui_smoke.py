@@ -7,6 +7,10 @@ with tempfile.TemporaryDirectory() as td:
     app=QApplication([])
     window=App()
     window.show()
+    import hashlib
+    from runtime import asset_path
+    assert hashlib.sha256(asset_path('bridge-hero.webp').read_bytes()).hexdigest()=='580932ab7f451864f0db9ddf7498c69f26becd4ec9a2c5ef68c46be899cffa1c'
+    assert not window.wave.hero_art.isNull(), 'Bundled reference artwork failed to load'
     from PySide6.QtGui import QImage,QPainter
     from PySide6.QtCore import QRectF,Qt
     from design import paint_shell

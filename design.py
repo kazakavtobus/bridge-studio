@@ -187,7 +187,7 @@ class Wave(QWidget):
     """Cached, layered glass artwork; only the real-time waveform is repainted."""
     def __init__(self):
         super().__init__();self.setMinimumSize(250,176);self.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Expanding)
-        self.level=0.;self.smooth=0.;self.phase=0.;self.active=False;self.palette_data=PALETTES['dark'];self.cache=None;self.cache_key=None
+        self.level=0.;self.smooth=0.;self.phase=0.;self.active=False;self.palette_data=PALETTES['dark'];self.cache=None;self.cache_key=None;self.hero_art=QPixmap(str(asset_path('bridge-hero.webp')))
         self.setAccessibleName(L('Уровень звука'));self.timer=QTimer(self);self.timer.timeout.connect(self.tick);self.timer.start(33)
     def tick(self):
         if not self.isVisible() or (not self.active and self.smooth<.0001):return
@@ -198,6 +198,14 @@ class Wave(QWidget):
         w,h,cx,cy,r=self.geometry_values();dpr=self.devicePixelRatioF()
         pix=QPixmap(max(1,round(w*dpr)),max(1,round(h*dpr)));pix.setDevicePixelRatio(dpr);pix.fill(Qt.GlobalColor.transparent)
         p=QPainter(pix);p.setRenderHint(QPainter.RenderHint.Antialiasing);p.setPen(Qt.PenStyle.NoPen)
+        if not self.hero_art.isNull():
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            iw,ih=self.hero_art.width(),self.hero_art.height();scale=max(w/iw,h/ih);dw,dh=iw*scale,ih*scale
+            p.drawPixmap(QRectF((w-dw)/2,(h-dh)/2,dw,dh),self.hero_art,QRectF(0,0,iw,ih))
+            p.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+            mask=QLinearGradient(0,0,w,0);mask.setColorAt(0,QColor(0,0,0,0));mask.setColorAt(.09,QColor(0,0,0,255));mask.setColorAt(.94,QColor(0,0,0,255));mask.setColorAt(1,QColor(0,0,0,0));p.fillRect(QRectF(0,0,w,h),mask)
+            mask=QLinearGradient(0,0,0,h);mask.setColorAt(0,QColor(0,0,0,0));mask.setColorAt(.035,QColor(0,0,0,255));mask.setColorAt(.94,QColor(0,0,0,255));mask.setColorAt(1,QColor(0,0,0,0));p.fillRect(QRectF(0,0,w,h),mask)
+            p.end();return pix
         center=QPointF(cx,cy)
         def halo(x,y,rad,col,alpha):
             gr=QRadialGradient(QPointF(x,y),max(1,rad));c=QColor(col);c.setAlpha(alpha);gr.setColorAt(0,c);c.setAlpha(0);gr.setColorAt(1,c);p.setBrush(gr);p.drawEllipse(QPointF(x,y),rad,rad)
@@ -235,7 +243,16 @@ class Wave(QWidget):
         key=(self.width(),self.height(),self.devicePixelRatioF())
         if self.cache_key!=key:self.cache=self.artwork();self.cache_key=key
         p=QPainter(self);p.setRenderHint(QPainter.RenderHint.Antialiasing);p.drawPixmap(0,0,self.cache)
-        w,h,cx,cy,r=self.geometry_values();n=25;step=r*1.52/n
+        w,h,cx,cy,r=self.geometry_values()
+        if not self.hero_art.isNull():
+            if self.active:
+                # Artwork is static; only the separate meter represents live RMS.
+                level=max(0,min(1,self.smooth*8));iw,ih=self.hero_art.width(),self.hero_art.height();scale=max(w/iw,h/ih);ox=(w-iw*scale)/2+iw*scale*.38;oy=h*.50
+                glow=QRadialGradient(QPointF(ox,oy),h*.58);glow.setColorAt(0,QColor(217,85,255,round(46*level)));glow.setColorAt(1,QColor(217,85,255,0));p.setPen(Qt.PenStyle.NoPen);p.setBrush(glow);p.drawEllipse(QPointF(ox,oy),h*.58,h*.58)
+                for i in range(12):
+                    c=QColor('#e5b4ff' if i<round(level*12) else '#51406d');p.setBrush(c);p.drawRoundedRect(QRectF(w-78+i*5,h-23,3,7+i*.65),1.5,1.5)
+            p.end();return
+        n=25;step=r*1.52/n
         for i in range(n):
             pos=(i-(n-1)/2)*step;env=math.sin(math.pi*(i+1)/(n+1))**1.25
             shape=.2+.8*abs(math.sin(i*.72+self.phase)*math.cos(i*.19-self.phase*.6))
