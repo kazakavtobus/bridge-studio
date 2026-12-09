@@ -5,10 +5,10 @@ from runtime import asset_path
 from release import VERSION
 from pathlib import Path
 ASSETS=(Path(__file__).resolve().parent / "assets").as_posix()
-from PySide6.QtCore import QUrl, Qt, QTimer, QSize, QByteArray, QPropertyAnimation, QEasingCurve
+from PySide6.QtCore import QUrl, Qt, QTimer, QSize, QByteArray, QPropertyAnimation, QEasingCurve, QVariantAnimation, QRectF
 from PySide6.QtGui import QDesktopServices, QColor, QPainter, QLinearGradient, QRadialGradient, QPen, QPixmap, QIcon, QFont, QTextCursor
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import (QWidget,QFrame,QLabel,QPushButton,QVBoxLayout,QHBoxLayout,QGridLayout,QStackedWidget,QComboBox,QCheckBox,QSpinBox,QDoubleSpinBox,QPlainTextEdit,QTextEdit,QScrollArea,QGraphicsOpacityEffect,QSizePolicy,QButtonGroup,QApplication,QSizeGrip)
+from PySide6.QtWidgets import (QWidget,QFrame,QLabel,QPushButton,QVBoxLayout,QHBoxLayout,QGridLayout,QStackedWidget,QComboBox,QCheckBox,QSpinBox,QDoubleSpinBox,QPlainTextEdit,QTextEdit,QScrollArea,QGraphicsOpacityEffect,QSizePolicy,QButtonGroup,QApplication,QSizeGrip,QSlider,QGraphicsDropShadowEffect)
 
 PALETTES={
  'dark':dict(bg='#101113',side='#151618',panel='#191a1c',field='#222326',line='#2b2c30',text='#f5f5f6',muted='#a1a2ab',dim='#858690',accent='#c6c2ff',hover='#2b2c30',selected='#292833',primary='#d8d4ff',onprimary='#211e36',green='#8bd7ad'),
@@ -36,8 +36,54 @@ def icon(name,color='#a3a9ba',size=20):
 def label(text,role='body',wrap=False):
     w=QLabel(text);w.setObjectName(role);w.setWordWrap(wrap);w.setTextFormat(Qt.TextFormat.PlainText);return w
 
+class AccentButton(QPushButton):
+    def __init__(self,text):
+        super().__init__(text)
+        self.glow=QGraphicsDropShadowEffect(self)
+        self.glow.setOffset(0,2);self.glow.setBlurRadius(7);self.glow.setColor(QColor(132,110,255,90));self.setGraphicsEffect(self.glow)
+        self.motion=QPropertyAnimation(self.glow,b'blurRadius',self);self.motion.setDuration(190);self.motion.setEasingCurve(QEasingCurve.Type.OutCubic)
+    def animate(self,end):
+        self.motion.stop();self.motion.setStartValue(self.glow.blurRadius());self.motion.setEndValue(end);self.motion.start()
+    def enterEvent(self,e):self.animate(24 if self.isEnabled() else 7);super().enterEvent(e)
+    def leaveEvent(self,e):self.animate(7);super().leaveEvent(e)
+    def mousePressEvent(self,e):self.animate(3);super().mousePressEvent(e)
+    def mouseReleaseEvent(self,e):self.animate(24 if self.underMouse() else 7);super().mouseReleaseEvent(e)
+
+class Toggle(QCheckBox):
+    def __init__(self,text):
+        super().__init__(text);self.setCursor(Qt.CursorShape.PointingHandCursor);self.setMinimumHeight(32)
+        self.progress=float(self.isChecked())
+        self.anim=QVariantAnimation(self);self.anim.setDuration(170);self.anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.anim.valueChanged.connect(self._progress);self.toggled.connect(self._changed)
+    def _progress(self,value):self.progress=float(value);self.update()
+    def _changed(self,value):
+        self.anim.stop();self.anim.setStartValue(self.progress);self.anim.setEndValue(float(value));self.anim.start()
+    def hitButton(self,pos):return self.rect().contains(pos)
+    def sizeHint(self):return QSize(self.fontMetrics().horizontalAdvance(self.text())+62,32)
+    def paintEvent(self,event):
+        p=QPainter(self);p.setRenderHint(QPainter.RenderHint.Antialiasing);c=PALETTES[getattr(self.window(),'theme','dark')]
+        y=(self.height()-22)/2;a=QColor(c['field']);b=QColor(c['accent']);t=self.progress
+        fill=QColor.fromRgbF(a.redF()*(1-t)+b.redF()*t,a.greenF()*(1-t)+b.greenF()*t,a.blueF()*(1-t)+b.blueF()*t)
+        p.setOpacity(1 if self.isEnabled() else .45);p.setPen(QPen(QColor(c['dim']),1));p.setBrush(fill);p.drawRoundedRect(QRectF(1,y,40,22),11,11)
+        p.setPen(Qt.PenStyle.NoPen);p.setBrush(QColor('#ffffff'));p.drawEllipse(QRectF(4+18*t,y+3,16,16))
+        p.setPen(QColor(c['text']));p.drawText(QRectF(51,0,self.width()-51,self.height()),Qt.AlignmentFlag.AlignVCenter|Qt.AlignmentFlag.AlignLeft,self.text())
+        if self.hasFocus():
+            p.setBrush(Qt.BrushStyle.NoBrush);p.setPen(QPen(QColor(c['accent']),1,Qt.PenStyle.DotLine));p.drawRoundedRect(QRectF(0,y-3,42,28),12,12)
+        p.end()
+
+class ValueSlider(QWidget):
+    def __init__(self,minimum,maximum,value,suffix='',scale=1):
+        super().__init__();self.scale=scale;self.suffix=suffix
+        row=QHBoxLayout(self);row.setContentsMargins(0,0,0,0);row.setSpacing(12)
+        self.slider=QSlider(Qt.Orientation.Horizontal);self.slider.setRange(round(minimum*scale),round(maximum*scale));self.slider.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.readout=QLabel();self.readout.setObjectName('valueReadout');self.readout.setAlignment(Qt.AlignmentFlag.AlignCenter);self.readout.setMinimumWidth(60)
+        row.addWidget(self.slider,1);row.addWidget(self.readout);self.slider.valueChanged.connect(self._sync);self.setValue(value);self._sync(self.slider.value());self.valueChanged=self.slider.valueChanged
+    def _sync(self,v):self.readout.setText((f'{v/self.scale:.3f}' if self.scale!=1 else str(v))+self.suffix)
+    def value(self):return self.slider.value()/self.scale if self.scale!=1 else self.slider.value()
+    def setValue(self,value):self.slider.setValue(round(value*self.scale))
+
 def button(text,role='secondary',fn=None):
-    b=QPushButton(text);b.setObjectName(role);b.setCursor(Qt.CursorShape.PointingHandCursor);b.setMinimumHeight(40)
+    b=AccentButton(text) if role=='primary' else QPushButton(text);b.setObjectName(role);b.setCursor(Qt.CursorShape.PointingHandCursor);b.setMinimumHeight(40)
     if fn:b.clicked.connect(fn)
     return b
 
@@ -53,9 +99,9 @@ def header(l,kicker,title,desc):
 def stylesheet(p):
     return f'''
     QWidget {{background:transparent;color:{p['text']};font-family:"Segoe UI Variable","Segoe UI";font-size:15px;}}
-    QWidget#window {{background:{p['bg']};}}
-    QFrame#titlebar {{background:{p['side']};border-bottom:1px solid {p['line']};}} QPushButton#windowButton,QPushButton#windowClose {{background:transparent;border:0;padding:0;font-size:19px;}} QPushButton#windowButton:hover {{background:{p['hover']};}} QPushButton#windowClose:hover {{background:#c42b3d;color:white;}}
-    QFrame#sidebar {{background:{p['side']};border-right:1px solid {p['line']};}}
+    QWidget#window {{background:{p['bg']};border-radius:16px;}}
+    QFrame#titlebar {{background:{p['side']};border-bottom:1px solid {p['line']};border-top-left-radius:16px;border-top-right-radius:16px;}} QPushButton#windowButton,QPushButton#windowClose {{background:transparent;border:0;padding:0;font-size:19px;}} QPushButton#windowButton:hover {{background:{p['hover']};}} QPushButton#windowClose:hover {{background:#c42b3d;color:white;}}
+    QFrame#sidebar {{background:{p['side']};border-right:1px solid {p['line']};border-bottom-left-radius:16px;}}
     QFrame#panel {{background:{p['panel']};border:1px solid {p['line']};border-radius:20px;}}
     QFrame#footer {{background:{p['side']};border:1px solid {p['line']};border-radius:12px;}}
     QLabel#brand {{font-size:24px;font-weight:700;}}
@@ -70,8 +116,8 @@ def stylesheet(p):
     QPushButton:hover {{background:{p['hover']};border-color:{p['dim']};}}
     QPushButton:pressed {{background:{p['selected']};}}
     QPushButton:disabled {{color:{p['dim']};border-color:{p['line']};background:{p['field']};}}
-    QPushButton#primary {{background:{p['primary']};color:{p['onprimary']};border:1px solid {p['primary']};font-weight:700;}}
-    QPushButton#primary:hover {{border-color:{p['text']};}}
+    QPushButton#primary {{background:{p['primary']};color:{p['onprimary']};border:1px solid {p['primary']};font-weight:700;border-radius:13px;background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {p['primary']},stop:1 {p['accent']});}}
+    QPushButton#primary:hover {{border-color:{p['text']};background:{p['primary']};}}
     QPushButton#primary:disabled {{background:{p['hover']};color:{p['dim']};border-color:{p['line']};}}
     QPushButton#nav {{text-align:left;background:transparent;border:1px solid transparent;color:{p['muted']};padding:11px 14px;font-weight:600;}}
     QPushButton#nav:hover {{background:{p['hover']};color:{p['text']};}}
@@ -84,7 +130,12 @@ def stylesheet(p):
     QPlainTextEdit:focus,QTextEdit:focus,QComboBox:focus {{border:1px solid {p['accent']};}}
     QComboBox::drop-down {{border:0;width:30px;}} QComboBox::down-arrow {{image:url("{ASSETS}/chevron.svg");width:16px;height:16px;}} QComboBox QAbstractItemView {{background:{p['panel']};color:{p['text']};selection-background-color:{p['selected']};border:1px solid {p['line']};}}
     QCheckBox {{spacing:9px;color:{p['text']};}} QCheckBox::indicator {{width:17px;height:17px;border-radius:5px;border:1px solid {p['dim']};background:{p['field']};}} QCheckBox::indicator:checked {{background:{p['primary']};border-color:{p['primary']};image:url("{ASSETS}/check.svg");}}
-    QScrollArea {{border:0;}} QScrollBar:vertical {{background:transparent;width:8px;margin:2px;}} QScrollBar::handle:vertical {{background:{p['dim']};min-height:30px;border-radius:3px;}} QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {{height:0;}}
+    QSlider::groove:horizontal {{height:5px;border-radius:2px;background:{p['line']};}}
+    QSlider::sub-page:horizontal {{background:{p['accent']};border-radius:2px;}}
+    QSlider::handle:horizontal {{background:{p['text']};border:2px solid {p['accent']};width:15px;height:15px;margin:-6px 0;border-radius:8px;}}
+    QSlider::handle:horizontal:hover {{background:{p['accent']};}}
+    QLabel#valueReadout {{background:{p['field']};border-radius:8px;padding:7px;color:{p['text']};font-size:13px;}}
+    QScrollArea {{border:0;}} QScrollBar:vertical {{background:transparent;width:5px;margin:2px 0;}} QScrollBar::handle:vertical {{background:{p['line']};min-height:40px;border-radius:2px;}} QScrollBar::handle:vertical:hover {{background:{p['dim']};}} QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {{height:0;}} QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical {{background:transparent;}}
     QToolTip {{background:{p['panel']};color:{p['text']};border:1px solid {p['line']};padding:6px;}}
     '''
 
@@ -92,6 +143,7 @@ class Wave(QWidget):
     def __init__(self):
         super().__init__();self.setFixedHeight(62);self.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Fixed);self.level=0.;self.smooth=0.;self.phase=0.;self.active=False;self.palette_data=PALETTES['dark'];self.setAccessibleName(L('Уровень звука'));self.timer=QTimer(self);self.timer.timeout.connect(self.tick);self.timer.start(25)
     def tick(self):
+        if not self.isVisible() or (not self.active and self.smooth<.0001):return
         self.phase+=.16;self.smooth=self.smooth*.78+(self.level if self.active else 0)*.22;self.update()
     def paintEvent(self,event):
         p=QPainter(self);p.setRenderHint(QPainter.RenderHint.Antialiasing);w=self.width();h=self.height();n=max(18,min(76,int(w/8)));spacing=w/n
@@ -180,7 +232,7 @@ class StudioUI:
         w,l=page();header(l,'',L('Голос'),'');hero,hl=panel();r=QHBoxLayout();self.source=language_combo(self.settings.get('source','ru' if EN else 'en'),True);self.target=language_combo(self.settings.get('target','en' if EN else 'ru'));r.addWidget(self.source,1);self.swap_voice=button('⇄','quiet',lambda:swap_languages(self.source,self.target));self.swap_voice.setFixedWidth(44);r.addWidget(self.swap_voice);r.addWidget(self.target,1);r.addStretch();self.voice_state=label(L('Выключен'),'muted');r.addWidget(self.voice_state);hl.addLayout(r)
         self.wave=Wave();hl.addWidget(self.wave)
         r=QHBoxLayout();r.setSpacing(10);self.device=QComboBox();self.device.addItem(L('Default output'),None);self.device.setMinimumHeight(44);self.device.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Fixed);r.addWidget(self.device,1);self.refresh=self.decorated(button('','quiet',self.load_devices),'refresh');self.refresh.setFixedWidth(44);self.refresh.setToolTip(L('Обновить устройства'));self.refresh.setAccessibleName(L('Обновить устройства'));r.addWidget(self.refresh);self.voice_btn=button(L('Начать'),'primary',self.toggle_voice);self.voice_btn.setMinimumWidth(126);self.voice_btn.setMinimumHeight(44);r.addWidget(self.voice_btn);hl.addLayout(r);self.meter=label('');self.meter.hide();l.addWidget(hero)
-        hist,hh=panel();r=QHBoxLayout();r.addWidget(label(L('Диалог'),'sectionTitle'));r.addStretch();self.show_overlay=QCheckBox(L('Субтитры'));self.show_overlay.setToolTip(L('Показывать перевод поверх окон'));self.show_overlay.setChecked(self.settings.get('show_overlay',True));r.addWidget(self.show_overlay);self.history=Transcript(L('Перевод появится здесь'));clear=self.decorated(button('','quiet',self.history.clear),'trash');clear.setFixedWidth(40);clear.setToolTip(L('Очистить диалог'));clear.setAccessibleName(L('Очистить диалог'));r.addWidget(clear);hh.addLayout(r);hh.addWidget(self.history,1);l.addWidget(hist,1);self.tabs.addWidget(w)
+        hist,hh=panel();r=QHBoxLayout();r.addWidget(label(L('Диалог'),'sectionTitle'));r.addStretch();self.show_overlay=Toggle(L('Субтитры'));self.show_overlay.setToolTip(L('Показывать перевод поверх окон'));self.show_overlay.setChecked(self.settings.get('show_overlay',True));r.addWidget(self.show_overlay);self.history=Transcript(L('Перевод появится здесь'));clear=self.decorated(button('','quiet',self.history.clear),'trash');clear.setFixedWidth(40);clear.setToolTip(L('Очистить диалог'));clear.setAccessibleName(L('Очистить диалог'));r.addWidget(clear);hh.addLayout(r);hh.addWidget(self.history,1);l.addWidget(hist,1);self.tabs.addWidget(w)
     def build_text(self):
         w,l=page();header(l,'',L('Переписка'),'');p,pl=panel();r=QHBoxLayout();r.setSpacing(22);left=QVBoxLayout();left.setSpacing(12);left.addWidget(label(L('Исходный текст'),'sectionTitle'));self.input=QPlainTextEdit();self.input.setPlaceholderText(L('Введи сообщение…'));left.addWidget(self.input,1);r.addLayout(left,1);right=QVBoxLayout();right.setSpacing(12);right.addWidget(label(L('Перевод'),'sectionTitle'));self.result=QPlainTextEdit();self.result.setReadOnly(True);self.result.setPlaceholderText('');right.addWidget(self.result,1);r.addLayout(right,1);pl.addLayout(r,1)
         r=QHBoxLayout();r.setSpacing(10);self.text_source=language_combo(self.settings.get('text_source','en' if EN else 'ru'),True);self.text_target=language_combo(self.settings.get('text_target','ru' if EN else 'en'));r.addWidget(self.text_source);r.addWidget(button('⇄','quiet',lambda:swap_languages(self.text_source,self.text_target)));r.addWidget(self.text_target);r.addWidget(button(L('Перевести'),'primary',self.translate_box));r.addStretch();self.copy_btn=self.decorated(button(L('Копировать'),fn=self.copy_translation),'copy');r.addWidget(self.copy_btn);pl.addLayout(r);l.addWidget(p,1);self.tabs.addWidget(w)
@@ -188,12 +240,12 @@ class StudioUI:
         if self.result.toPlainText():QApplication.clipboard().setText(self.result.toPlainText());self.status.setText(L('Перевод скопирован.'))
     def build_settings(self):
         w,l=page();header(l,'04  /  PREFERENCES',L('Настройки'),'Настрой качество, скорость и внешний вид субтитров.');sc=QScrollArea();sc.setWidgetResizable(True);inner,il=page();sc.setWidget(inner);l.addWidget(sc,1)
-        p,pl=panel();pl.addWidget(label(L('Локальные модели'),'sectionTitle'));self.speed=QComboBox();self.speed.addItem(L('Instant'),'fast');self.speed.addItem(L('Balanced'),'balanced');self.speed.addItem(L('Quality'),'quality');self.speed.setCurrentIndex(max(0,self.speed.findData(self.settings.get('speed','balanced'))));self.setting_rows(pl,[(L('Performance'),L('Fast and Balanced: OPUS-MT; Quality: Qwen 7B'),self.speed)]);self.model=QComboBox();self.model.addItems(['Qwen 7B · OPUS-MT']);self.model.setEnabled(False);self.whisper=QComboBox();self.whisper.addItems(['small']);self.whisper.setEnabled(False);self.gpu=QCheckBox(L('Ускорение Whisper через NVIDIA CUDA'));self.gpu.setChecked(self.settings.get('gpu_v6',True));self.threshold=QDoubleSpinBox();self.threshold.setRange(.001,.08);self.threshold.setDecimals(3);self.threshold.setSingleStep(.002);self.threshold.setValue(self.settings.get('threshold',.007));self.setting_rows(pl,[(L('Translation models'),L('Included / В комплекте'),self.model),(L('Распознавание / Whisper'),'small — multilingual',self.whisper),(L('Чувствительность'),L('Меньше = выше чувствительность'),self.threshold)]);pl.addWidget(self.gpu);self.gpu.setToolTip(L('NVIDIA runtime included; compatible driver required. CPU fallback is automatic.'));self.model_btn=button(L('Check local engine'),fn=self.prepare_model);pl.addWidget(self.model_btn);il.addWidget(p)
-        p,pl=panel();pl.addWidget(label(L('Оверлей субтитров'),'sectionTitle'));self.screen=QComboBox();self.screen.addItems([f'{i+1}: {s.name()}' for i,s in enumerate(QApplication.screens())]);self.screen.setCurrentIndex(max(0,min(self.settings.get('screen',0),self.screen.count()-1)));self.top=QCheckBox(L('Размещать субтитры сверху'));self.top.setChecked(self.settings.get('top',False));self.original=QCheckBox(L('Показывать оригинал'));self.original.setChecked(self.settings.get('original',False));self.duration=QSpinBox();self.duration.setRange(3,30);self.duration.setValue(self.settings.get('duration',9));self.subtitle_size=QSpinBox();self.subtitle_size.setRange(16,40);self.subtitle_size.setSuffix(' px');self.subtitle_size.setValue(self.settings.get('subtitle_size',24));self.subtitle_opacity=QSpinBox();self.subtitle_opacity.setRange(35,100);self.subtitle_opacity.setSuffix(' %');self.subtitle_opacity.setValue(self.settings.get('subtitle_opacity',82));self.setting_rows(pl,[(L('Монитор'),L('Куда выводить оверлей'),self.screen),(L('Время показа'),L('В секундах'),self.duration),(L('Размер текста'),L('Размер субтитров'),self.subtitle_size),(L('Плотность фона'),L('Прозрачность подложки'),self.subtitle_opacity)]);pl.addWidget(self.top);pl.addWidget(self.original);pl.addWidget(button(L('Предпросмотр субтитров'),fn=lambda:self.display('Бро, ты сегодня вечером зайдёшь в игру?' if self.target.currentData()=='en' else 'Hey bro, are you hopping on tonight?', 'Hey bro, are you hopping on tonight?' if self.target.currentData()=='en' else 'Бро, ты сегодня вечером зайдёшь в игру?','TEST')));il.addWidget(p)
-        p,pl=panel();pl.addWidget(label(L('Диагностика'),'sectionTitle'));self.performance_label=label(L('Start voice translation to measure latency'),'muted',True);pl.addWidget(self.performance_label);pl.addWidget(button(L('Проверить локальный перевод'),fn=lambda:self.manual('Бро, ты сегодня вечером зайдёшь в игру?' if self.target.currentData()=='en' else 'Hey bro, are you hopping on tonight?',self.target.currentData(),False)));pl.addWidget(label(L('Горячие клавиши'),'sectionTitle'));pl.addWidget(label(L('Ctrl+Alt+F7 — английский   ·   F8 — русский   ·   F11 — голос'),'muted',True));il.addWidget(p);p,pl=panel();pl.addWidget(label('Bridge '+VERSION,'sectionTitle'));self.update_btn=button(L('Check for updates'),fn=self.check_updates);pl.addWidget(self.update_btn);il.addWidget(p);il.addStretch();self.tabs.addWidget(w)
+        p,pl=panel();pl.addWidget(label(L('Локальные модели'),'sectionTitle'));self.speed=QComboBox();self.speed.addItem(L('Instant'),'fast');self.speed.addItem(L('Balanced'),'balanced');self.speed.addItem(L('Quality'),'quality');self.speed.setCurrentIndex(max(0,self.speed.findData(self.settings.get('speed','balanced'))));self.setting_rows(pl,[(L('Performance'),L('Fast and Balanced: OPUS-MT; Quality: Qwen 7B'),self.speed)]);self.gpu=Toggle(L('Ускорение Whisper через NVIDIA CUDA'));self.gpu.setChecked(self.settings.get('gpu_v6',True));self.threshold=ValueSlider(.001,.08,self.settings.get('threshold',.007),scale=1000);self.setting_rows(pl,[(L('Чувствительность'),L('Меньше = выше чувствительность'),self.threshold)]);pl.addWidget(self.gpu);self.gpu.setToolTip(L('NVIDIA runtime included; compatible driver required. CPU fallback is automatic.'));self.model_btn=button(L('Check local engine'),fn=self.prepare_model);pl.addWidget(self.model_btn);il.addWidget(p)
+        p,pl=panel();pl.addWidget(label(L('Оверлей субтитров'),'sectionTitle'));self.screen=QComboBox();self.screen.addItems([f'{i+1}: {s.name()}' for i,s in enumerate(QApplication.screens())]);self.screen.setCurrentIndex(max(0,min(self.settings.get('screen',0),self.screen.count()-1)));self.top=Toggle(L('Размещать субтитры сверху'));self.top.setChecked(self.settings.get('top',False));self.original=Toggle(L('Показывать оригинал'));self.original.setChecked(self.settings.get('original',False));self.duration=ValueSlider(3,30,self.settings.get('duration',9),' s' if EN else ' сек.');self.subtitle_size=ValueSlider(16,48,self.settings.get('subtitle_size',24),' px');self.subtitle_opacity=ValueSlider(0,100,self.settings.get('subtitle_opacity',82),' %');self.setting_rows(pl,[(L('Монитор'),L('Куда выводить оверлей'),self.screen),(L('Время показа'),L('В секундах'),self.duration),(L('Размер текста'),L('Размер субтитров'),self.subtitle_size),(L('Плотность фона'),L('Прозрачность подложки'),self.subtitle_opacity)]);pl.addWidget(self.top);pl.addWidget(self.original);pl.addWidget(button(L('Предпросмотр субтитров'),fn=lambda:self.display('Бро, ты сегодня вечером зайдёшь в игру?' if self.target.currentData()=='en' else 'Hey bro, are you hopping on tonight?', 'Hey bro, are you hopping on tonight?' if self.target.currentData()=='en' else 'Бро, ты сегодня вечером зайдёшь в игру?','TEST')));il.addWidget(p)
+        p,pl=panel();pl.addWidget(label(L('Диагностика'),'sectionTitle'));self.performance_label=label(L('Start voice translation to measure latency'),'muted',True);pl.addWidget(self.performance_label);pl.addWidget(button(L('Проверить локальный перевод'),fn=lambda:self.manual('Бро, ты сегодня вечером зайдёшь в игру?' if self.target.currentData()=='en' else 'Hey bro, are you hopping on tonight?',self.target.currentData(),False)));pl.addWidget(label(L('Горячие клавиши'),'sectionTitle'));pl.addWidget(label(L('Ctrl+Alt+F7 — английский   ·   F8 — русский   ·   F11 — голос'),'muted',True));il.addWidget(p);p,pl=panel();pl.addWidget(label('Bridge '+VERSION,'sectionTitle'));self.update_btn=button(L('Check for updates'),fn=self.check_updates);pl.addWidget(self.update_btn);il.addWidget(p);il.addWidget(label(L('Local engines: Whisper Small · OPUS-MT INT8 · Qwen 7B')+'\n'+L('Models included. Translation runs offline.'),'tiny',True));il.addStretch();self.tabs.addWidget(w)
     def setting_rows(self,layout,rows):
         for name,desc,control in rows:
-            r=QHBoxLayout();c=QVBoxLayout();c.setSpacing(3);c.addWidget(label(name));control.setToolTip(desc);r.addLayout(c,1);control.setMinimumHeight(38);control.setMinimumWidth(190);r.addWidget(control);layout.addLayout(r)
+            r=QHBoxLayout();c=QVBoxLayout();c.setSpacing(3);c.addWidget(label(name));control.setToolTip(desc);r.addLayout(c,1);control.setMinimumHeight(38);control.setMinimumWidth(240 if isinstance(control,ValueSlider) else 190);r.addWidget(control);layout.addLayout(r)
     def update_voice_ui(self):
         active=self.voice_stop is not None and not self.voice_stop.is_set();self.wave.active=False;self.wave.level=0
         self.voice_state.setText(L('Подключение…') if active else L('Выключен'))

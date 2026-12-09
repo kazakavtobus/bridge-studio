@@ -1,0 +1,21 @@
+name: UI preview checks
+on:
+  push:
+    branches: [redesign-0.7]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: windows-latest
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest -v
+      - run: python -m py_compile app.py design.py
+      - run: python ui_smoke.py

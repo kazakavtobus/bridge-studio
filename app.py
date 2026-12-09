@@ -191,7 +191,7 @@ class AudioEngine:
 
 class App(StudioUI, QWidget):
     def __init__(self):
-        super().__init__();self.setWindowTitle('Bridge Studio');self.setWindowIcon(QIcon(str(asset_path('bridge.ico'))));self.setWindowFlag(Qt.WindowType.FramelessWindowHint,True)
+        super().__init__();self.setWindowTitle('Bridge Studio');self.setWindowIcon(QIcon(str(asset_path('bridge.ico'))));self.setWindowFlag(Qt.WindowType.FramelessWindowHint,True);self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground,True)
         self.bus=Bus();self.translator=Translator();self.engine=AudioEngine(self.bus,self.translator);self.overlay=Overlay();self.voice_stop=None;self.voice_gen=0;self.manual_busy=False;self.hotkeys=[];self.last_audio=0;self.update_url=None;self.loading_devices=False
         try:self.settings=json.loads(SETTINGS.read_text(encoding='utf-8'))
         except Exception:self.settings={}
@@ -243,11 +243,11 @@ class App(StudioUI, QWidget):
         if self.voice_stop is not None:
             self.voice_stop.set();self.voice_btn.setEnabled(False);self.status.setText(L('Останавливаю голосовой перевод…'));self.overlay.hide();self.update_voice_ui();return
         if self.source.currentData()==self.target.currentData():self.status.setText(L('Choose different languages'));return
-        self.source.setEnabled(False);self.target.setEnabled(False);self.swap_voice.setEnabled(False);self.voice_gen+=1;self.voice_stop=threading.Event();self.voice_btn.setText(L('Стоп'));self.refresh.setEnabled(False);self.device.setEnabled(False);self.whisper.setEnabled(False);self.gpu.setEnabled(False);self.speed.setEnabled(False);self.performance_label.setText(L('Measuring…'));self.update_voice_ui()
-        args=(self.voice_stop,self.voice_gen,self.device.currentData(),self.whisper.currentText(),self.gpu.isChecked(),self.threshold.value(),self.source.currentData(),self.target.currentData(),self.speed.currentData());threading.Thread(target=self.engine.run,args=args,daemon=True).start()
+        self.source.setEnabled(False);self.target.setEnabled(False);self.swap_voice.setEnabled(False);self.voice_gen+=1;self.voice_stop=threading.Event();self.voice_btn.setText(L('Стоп'));self.refresh.setEnabled(False);self.device.setEnabled(False);self.gpu.setEnabled(False);self.speed.setEnabled(False);self.performance_label.setText(L('Measuring…'));self.update_voice_ui()
+        args=(self.voice_stop,self.voice_gen,self.device.currentData(),'small',self.gpu.isChecked(),self.threshold.value(),self.source.currentData(),self.target.currentData(),self.speed.currentData());threading.Thread(target=self.engine.run,args=args,daemon=True).start()
     def on_voice_done(self,gen):
         if gen!=self.voice_gen:return
-        self.voice_stop=None;self.source.setEnabled(True);self.target.setEnabled(True);self.swap_voice.setEnabled(True);self.voice_btn.setText(L('Начать'));self.voice_btn.setEnabled(True);self.refresh.setEnabled(not self.loading_devices);self.device.setEnabled(True);self.whisper.setEnabled(False);self.gpu.setEnabled(True);self.speed.setEnabled(True);self.meter.setText('Уровень звука: —');self.update_voice_ui()
+        self.voice_stop=None;self.source.setEnabled(True);self.target.setEnabled(True);self.swap_voice.setEnabled(True);self.voice_btn.setText(L('Начать'));self.voice_btn.setEnabled(True);self.refresh.setEnabled(not self.loading_devices);self.device.setEnabled(True);self.gpu.setEnabled(True);self.speed.setEnabled(True);self.meter.setText('Уровень звука: —');self.update_voice_ui()
         if self.status.text().startswith(L('Останавливаю')):self.status.setText(L('Голосовой перевод остановлен.'))
     def display(self,src,dst,kind):self.overlay.display(src,dst,kind,self.duration.value(),self.screen.currentIndex(),self.top.isChecked(),self.original.isChecked(),self.subtitle_size.value(),self.subtitle_opacity.value())
     def current_voice(self,gen):
@@ -318,7 +318,7 @@ class App(StudioUI, QWidget):
             for h in self.hotkeys:keyboard.remove_hotkey(h)
         except Exception:pass
         self.overlay.close()
-        try:SETTINGS.write_text(json.dumps({'model':self.model.currentText(),'whisper':self.whisper.currentText(),'gpu':self.gpu.isChecked(),'gpu_v6':self.gpu.isChecked(),'threshold':self.threshold.value(),'screen':self.screen.currentIndex(),'top':self.top.isChecked(),'original':self.original.isChecked(),'duration':self.duration.value(),'subtitle_size':self.subtitle_size.value(),'subtitle_opacity':self.subtitle_opacity.value(),'source':self.source.currentData(),'target':self.target.currentData(),'text_source':self.text_source.currentData(),'text_target':self.text_target.currentData(),'speed':self.speed.currentData(),'theme':self.theme,'show_overlay':self.show_overlay.isChecked()},ensure_ascii=False),encoding='utf-8')
+        try:SETTINGS.write_text(json.dumps({'model':self.translator.model,'whisper':'small','gpu':self.gpu.isChecked(),'gpu_v6':self.gpu.isChecked(),'threshold':self.threshold.value(),'screen':self.screen.currentIndex(),'top':self.top.isChecked(),'original':self.original.isChecked(),'duration':self.duration.value(),'subtitle_size':self.subtitle_size.value(),'subtitle_opacity':self.subtitle_opacity.value(),'source':self.source.currentData(),'target':self.target.currentData(),'text_source':self.text_source.currentData(),'text_target':self.text_target.currentData(),'speed':self.speed.currentData(),'theme':self.theme,'show_overlay':self.show_overlay.isChecked()},ensure_ascii=False),encoding='utf-8')
         except Exception:pass
         event.accept()
 
