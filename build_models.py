@@ -55,6 +55,6 @@ def main():
         p=Path(hf_hub_download(QREPO,name,revision=QREV,local_dir=q))
         assert p.stat().st_size==size and sha(p)==digest
         url=f'https://huggingface.co/{QREPO}/resolve/{QREV}/{name}'
-        entries.append(f'Source: "{url}"; DestDir: "{{app}}\\models\\qwen"; DestName: "{name}"; Hash: "{digest}"; ExternalSize: {size}; Flags: external download ignoreversion uninsremovereadonly; Check: NeedModel("{name}", "{digest}")')
+        entries.append(f'Source: "{url}"; DestDir: "{{app}}\\models\\qwen"; DestName: "{name}"; Hash: "{digest}"; ExternalSize: {size}; Flags: external download ignoreversion uninsremovereadonly; Check: NeedModel(\'{name}\', \'{digest}\')')
     (ROOT/'model-files.iss').write_text('\n'.join(entries)+'\n',encoding='utf-8')
 if __name__=='__main__':main()
