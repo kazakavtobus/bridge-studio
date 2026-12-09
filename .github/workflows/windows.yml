@@ -62,6 +62,18 @@ jobs:
           if ($p.ExitCode -ne 0) { Get-Content $log -Tail 100; throw "Installer exit $($p.ExitCode)" }
           if (!(Test-Path (Join-Path $modelDir '.verified'))) { throw 'Verified models marker missing' }
           if (!(Test-Path (Join-Path $dest 'Bridge.exe'))) { throw 'Installed executable missing' }
+      - name: Test graphical model preparation completion
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP 'BridgeInstallSmoke'
+          $modelDir = Join-Path $dest 'models/qwen'
+          Remove-Item (Join-Path $modelDir '.verified')
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $p = Start-Process -FilePath (Join-Path $dest 'Bridge.exe') -ArgumentList '--prepare-models' -PassThru
+          if (!$p.WaitForExit(120000)) { Stop-Process -Id $p.Id -Force; throw 'Graphical preparation did not close after verification' }
+          if ($p.ExitCode -ne 0) { throw "Graphical preparation exit $($p.ExitCode)" }
+          if (!(Test-Path (Join-Path $modelDir '.verified'))) { throw 'Verified marker missing after graphical preparation' }
       - uses: actions/upload-artifact@v4
         with:
           name: Bridge-Windows-Setup
@@ -85,5 +97,5 @@ jobs:
           $files = (Get-ChildItem output -File).FullName
           $setup = Get-ChildItem output/Bridge-Setup-*.exe | Select-Object -First 1
           $tag = 'v' + ($setup.BaseName -replace '^Bridge-Setup-','')
-          gh release create $tag $files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "Bridge Studio $tag" --notes 'Responsive model preparation with progress, cancellation, resumable downloads and verification. Qwen 7B and Whisper Small unchanged; local translation after setup.'
+          gh release create $tag $files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "Bridge Studio $tag" --notes 'Fix graphical model preparation completion; reuse verified models instantly. Added installed GUI completion test. Qwen 7B and Whisper Small unchanged.'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

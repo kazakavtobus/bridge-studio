@@ -1,6 +1,6 @@
 """Check stable GitHub releases; never silently execute downloaded files."""
 import json,re,urllib.request,urllib.error
-VERSION='0.5.3'
+VERSION='0.5.4'
 REPO='kazakavtobus/bridge-studio'
 def version_tuple(s):
     m=re.fullmatch(r'v?(\d+)\.(\d+)\.(\d+)',s)

@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import shutil
+from release import VERSION
 import threading
 import time
 import urllib.request
@@ -66,7 +67,7 @@ def fetch(item,d,report,stop,opener=None):
     if shutil.disk_usage(d).free < size-(part.stat().st_size if part.exists() else 0)+32*1024*1024:
         raise OSError('Not enough disk space for '+name)
     offset=part.stat().st_size if part.exists() else 0
-    headers={'User-Agent':'Bridge-Studio/0.5.3','Accept-Encoding':'identity'}
+    headers={'User-Agent':'Bridge-Studio/'+VERSION,'Accept-Encoding':'identity'}
     if offset:headers['Range']=f'bytes={offset}-'
     report('connect',offset,size)
     check_cancel(stop)
@@ -96,6 +97,8 @@ def fetch(item,d,report,stop,opener=None):
     os.replace(part,dest)
 
 def prepare(report,stop):
+    check_cancel(stop)
+    if models_ready():return
     items=manifest();d=directory();d.mkdir(parents=True,exist_ok=True)
     (d/'.verified').unlink(missing_ok=True)
     for index,item in enumerate(items,1):
@@ -107,6 +110,7 @@ def prepare(report,stop):
         check_cancel(stop)
         fetch(item,d,progress,stop)
     check_cancel(stop)
+    report('finalize',len(items),len(items),1,1)
     temp=d/'.verified.tmp'
     temp.write_text(marker_value(items),encoding='ascii')
     os.replace(temp,d/'.verified')
@@ -118,13 +122,14 @@ def prepare_silent():
         logging.exception('Model setup failed');return 2
 
 def prepare_dialog():
-    from PySide6.QtCore import QObject, Signal, Qt
+    if models_ready():return 0
+    from PySide6.QtCore import QObject, Signal, Slot, Qt, QTimer
     from PySide6.QtWidgets import QDialog,QVBoxLayout,QHBoxLayout,QLabel,QProgressBar,QPushButton
     from language import EN
     def tr(en,ru):return en if EN else ru
     class Events(QObject):
         progress=Signal(str,int,int,object,object)
-        finished=Signal(int,str)
+        preparation_done=Signal(int,str)
     class Dialog(QDialog):
         def __init__(self):
             super().__init__();self.stop=threading.Event();self.running=False;self.events=Events(self)
@@ -138,29 +143,36 @@ def prepare_dialog():
             self.amount=QLabel('');self.amount.setStyleSheet('color:#a1a2ab;');layout.addWidget(self.amount)
             row=QHBoxLayout();row.addStretch();self.retry=QPushButton(tr('Retry','Повторить'));self.retry.clicked.connect(self.start);row.addWidget(self.retry)
             self.cancel=QPushButton(tr('Cancel','Отмена'));self.cancel.clicked.connect(self.cancel_or_close);row.addWidget(self.cancel);layout.addLayout(row)
-            self.events.progress.connect(self.on_progress);self.events.finished.connect(self.finished)
-            self.start()
+            self.events.progress.connect(self.on_progress, Qt.ConnectionType.QueuedConnection)
+            self.events.preparation_done.connect(self.on_preparation_done, Qt.ConnectionType.QueuedConnection)
+            QTimer.singleShot(0,self.start)
         def start(self):
             if self.running:return
             self.stop.clear();self.running=True;self.retry.hide();self.cancel.setEnabled(True);self.cancel.setText(tr('Cancel','Отмена'))
             self.detail.setText(tr('Checking local files…','Проверяем локальные файлы…'));self.amount.clear();self.progress.setRange(0,0)
             def run():
                 try:prepare(self.events.progress.emit,self.stop)
-                except Cancelled:self.events.finished.emit(1,'')
+                except Cancelled:self.events.preparation_done.emit(1,'')
                 except Exception as e:
                     logging.exception('Model setup failed')
-                    self.events.finished.emit(2,str(e))
-                else:self.events.finished.emit(0,'')
+                    self.events.preparation_done.emit(2,str(e))
+                else:self.events.preparation_done.emit(0,'')
             threading.Thread(target=run,daemon=True).start()
+        @Slot(str,int,int,object,object)
         def on_progress(self,stage,index,count,done,total):
+            if stage=='finalize':
+                self.detail.setText(tr('Finalizing…','Завершение проверки…'));self.amount.clear();self.progress.setRange(0,0);return
             names={'verify':tr('Verifying model','Проверка модели'),'download':tr('Downloading model','Загрузка модели'),'connect':tr('Connecting…','Подключение…')}
             self.detail.setText(f'{names[stage]} · {index}/{count}')
             self.progress.setRange(0,0 if stage=='connect' else 1000)
             if stage!='connect':self.progress.setValue(int(done*1000/max(1,total)))
             self.amount.setText(f'{done/1024**3:.2f} / {total/1024**3:.2f} GB')
-        def finished(self,code,error):
+        @Slot(int,str)
+        def on_preparation_done(self,code,error):
             self.running=False
-            if code==0:self.accept();return
+            if code==0:
+                self.detail.setText(tr('Ready','Готово'));self.progress.setRange(0,1000);self.progress.setValue(1000)
+                self.accept();return
             self.progress.setRange(0,1000);self.progress.setValue(0)
             self.detail.setText(tr('Cancelled. Download can be resumed.','Отменено. Загрузку можно продолжить.') if code==1 else tr('Could not prepare models.','Не удалось подготовить модели.')+'\n'+error)
             self.amount.clear();self.retry.show();self.cancel.setEnabled(True);self.cancel.setText(tr('Close','Закрыть'))
@@ -174,4 +186,5 @@ def prepare_dialog():
         def reject(self):
             if self.running:self.cancel_or_close()
             else:super().reject()
-    return 0 if Dialog().exec()==QDialog.DialogCode.Accepted else 2
+    dialog=Dialog()
+    return 0 if dialog.exec()==QDialog.DialogCode.Accepted else 2

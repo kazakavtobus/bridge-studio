@@ -12,3 +12,6 @@ Choose Instant, Balanced (default), or Quality under Settings before starting vo
 
 ## 0.5.3 installer
 Model files are verified and downloaded in a dedicated responsive window with progress, cancellation and retry. Existing correct files are reused, partial downloads resume when supported by the host. If preparation is interrupted, launch Bridge to resume. Internet is only needed to obtain missing files. The installer does not perform synchronous multi-gigabyte hashing in its wizard.
+
+## 0.5.4
+Fix Qt completion signal collision in the graphical preparation dialog. Verified model files are reused without a second full verification. CI additionally exercises graphical model preparation from the installed executable with a bounded timeout.
