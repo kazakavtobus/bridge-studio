@@ -18,8 +18,7 @@ def main():
         TransformersConverter(str(src),copy_files=['source.spm','target.spm','vocab.json','README.md']).convert(str(dest),quantization='int8',force=True)
         assert all((dest/n).is_file() for n in ('model.bin','source.spm','target.spm'))
         (dest/'ATTRIBUTION.txt').write_text(f'Helsinki-NLP / University of Helsinki Language Technology Research Group\nOriginal: https://huggingface.co/{name}/tree/{rev}\nLicense: {license_name}\nhttps://www.apache.org/licenses/LICENSE-2.0 or https://creativecommons.org/licenses/by/4.0/ as indicated above.\nModified: converted to CTranslate2 INT8 by Bridge Studio.\nOPUS-MT: J. Tiedemann and S. Thottingal, EAMT 2020.\n',encoding='utf-8')
-    from urllib.request import urlopen
-    licenses=ROOT/'assets'/'licenses';licenses.mkdir(parents=True,exist_ok=True)
-    for name,url in [('OPUS-Apache-2.0.txt','https://www.apache.org/licenses/LICENSE-2.0.txt'),('OPUS-CC-BY-4.0.txt','https://creativecommons.org/licenses/by/4.0/legalcode.txt')]:
-        with urlopen(url,timeout=45) as r:(licenses/name).write_bytes(r.read())
+    licenses=ROOT/'assets'/'licenses'
+    for name in ('OPUS-Apache-2.0.txt','OPUS-CC-BY-4.0.txt'):
+        assert (licenses/name).is_file(), 'Missing bundled license: '+name
 if __name__=='__main__':main()
