@@ -7,6 +7,20 @@ with tempfile.TemporaryDirectory() as td:
     app=QApplication([])
     window=App()
     window.show()
+    from PySide6.QtGui import QImage,QPainter
+    from PySide6.QtCore import QRectF,Qt
+    from design import paint_shell
+    image=QImage(480,320,QImage.Format.Format_ARGB32_Premultiplied)
+    for theme in ('dark','light'):
+        image.fill(Qt.GlobalColor.transparent);p=QPainter(image);paint_shell(p,QRectF(0,0,480,320),theme);p.end()
+        assert image.pixelColor(240,160).alpha()==255
+        assert image.pixelColor(5,160).alpha()==255
+        assert image.pixelColor(0,0).alpha()==0
+    from pathlib import Path
+    shots=Path('ui-preview');shots.mkdir(exist_ok=True)
+    from PySide6.QtTest import QTest
+    QTest.qWait(300);window.grab().save(str(shots/'01-voice.png'))
+    assert window.grab().toImage().pixelColor(230,90).alpha()==255
     window.tabs.setCurrentIndex(2)
     app.processEvents()
     assert not hasattr(window,'whisper')
@@ -23,4 +37,7 @@ with tempfile.TemporaryDirectory() as td:
     window.overlay.hide()
     window.toggle_theme()
     app.processEvents()
+    window.toggle_theme();window.tabs.setCurrentIndex(3);QTest.qWait(300);window.grab().save(str(shots/'02-subtitles.png'))
+    window.tabs.setCurrentIndex(2);QTest.qWait(300);window.grab().save(str(shots/'03-settings.png'))
+    window.toggle_theme();window.tabs.setCurrentIndex(0);QTest.qWait(300);window.grab().save(str(shots/'04-light.png'))
     window.close()

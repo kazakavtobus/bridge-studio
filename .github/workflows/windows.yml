@@ -33,6 +33,12 @@ jobs:
           python ui_smoke.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m py_compile app.py design.py runtime.py release.py core.py build_models.py smoke_test.py model_setup.py fast_mt.py build_opus.py build_cuda.py
+      - name: Save actual UI screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: Bridge-UI-preview
+          path: ui-preview/*.png
+          if-no-files-found: error
       - name: Build native process audio helper
         shell: pwsh
         run: |
@@ -132,5 +138,5 @@ jobs:
           $files = (Get-ChildItem output -File).FullName
           $setup = Get-ChildItem output/Bridge-Setup-*.exe | Select-Object -First 1
           $tag = 'v' + ($setup.BaseName -replace '^Bridge-Setup-','')
-          gh release create $tag $files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "Bridge Studio $tag" --notes 'Glass-style UI, application-specific WASAPI loopback, subtitle appearance and positioning, verified in-app updates. Original local models and CUDA translation engine retained.'
+          gh release create $tag $files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "Bridge Studio $tag" --notes 'Rebuilt voice dashboard and opaque rounded glass shell; reactive spectral orb, live metrics, color-coded navigation and fixed subtitle preview. Offline translation engines retained.'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -2,7 +2,7 @@ from language import L, EN
 import sys, os, time, threading, queue, ctypes, traceback, json
 from pathlib import Path
 from datetime import datetime
-from PySide6.QtCore import Qt, QObject, Signal, QTimer, QSize, QPropertyAnimation, QEasingCurve, QUrl
+from PySide6.QtCore import Qt, QObject, Signal, QTimer, QSize, QPropertyAnimation, QEasingCurve, QUrl, QRectF, QPointF
 from PySide6.QtGui import QFont, QTextCursor, QCursor, QFontMetrics, QIcon, QDesktopServices, QColor, QPainter, QPen, QTextLayout, QTextOption, QTextCharFormat
 from PySide6.QtWidgets import (QApplication,QWidget,QLabel,QPushButton,QComboBox,QVBoxLayout,QHBoxLayout,QGridLayout,QTextEdit,QPlainTextEdit,QTabWidget,QFrame,QCheckBox,QSpinBox,QDoubleSpinBox,QMessageBox,QGraphicsDropShadowEffect)
 from core import Translator, Segmenter, profile, put_latest, segment_expired
@@ -11,7 +11,7 @@ import logging
 import process_audio
 from release import VERSION, check_release, download_update, launch_update
 from runtime import ensure_engine, require_model, pull_model, asset_path, configure_logging, whisper_path, engine_backend, configure_cuda, stop_engine
-from design import StudioUI, icon
+from design import StudioUI, icon, paint_shell
 
 TITLE='Bridge • Discord Translator'
 HOME=Path(os.environ.get('LOCALAPPDATA',str(Path.home()))) / 'DiscordBridge'
@@ -233,6 +233,10 @@ class App(StudioUI, QWidget):
         try:self.settings=json.loads(SETTINGS.read_text(encoding='utf-8'))
         except Exception:self.settings={}
         self.ui();self.bind();QTimer.singleShot(100,self.load_devices);QTimer.singleShot(150,self.register_hotkeys)
+    def paintEvent(self,event):
+        p=QPainter(self)
+        paint_shell(p,QRectF(self.rect()),getattr(self,'theme','dark'),self.isMaximized())
+        p.end()
     def bind(self):
         b=self.bus;b.status.connect(self.status.setText);b.error.connect(lambda x:self.status.setText('⚠ '+x));b.voice.connect(self.on_voice);b.partial.connect(self.on_partial);b.performance.connect(self.on_performance);b.text.connect(self.on_text);b.action.connect(self.on_action);b.voice_done.connect(self.on_voice_done);b.audio.connect(self.on_audio);b.release.connect(self.on_release);b.devices.connect(self.on_devices);b.update_progress.connect(self.on_update_progress);b.update_ready.connect(self.on_update_ready)
     def change_model(self,x):self.translator.model=x
@@ -247,7 +251,7 @@ class App(StudioUI, QWidget):
         self.loading_devices=False;self.refresh.setEnabled(self.voice_stop is None)
         if isinstance(items,str):self.status.setText('Audio: '+items);return
         items,apps=items
-        old_app=self.application.currentData() or self.settings.get('application');self.application.clear();self.application.addItem(L('All system audio'),None)
+        old_app=self.application.currentData() if getattr(self,'_sources_loaded',False) else self.settings.get('application');self._sources_loaded=True;self.application.clear();self.application.addItem(L('All system audio'),None)
         for name,title in apps:self.application.addItem(title,name)
         if old_app and self.application.findData(old_app)<0 and process_audio.supported():self.application.addItem(old_app+' · '+L('Not running'),old_app)
         self.application.setCurrentIndex(max(0,self.application.findData(old_app)))
@@ -315,6 +319,7 @@ class App(StudioUI, QWidget):
     def on_performance(self,gen,data):
         if not self.current_voice(gen):return
         backend=data.get('engine') or '—'
+        self.latency_value.setText(f"{data['total_ms']} ms");self.backend_value.setText(data['asr']+' · '+backend);self.drop_value.setText(str(data['dropped']))
         self.performance_label.setText(
             f"Whisper {data['asr']} · {backend}\n"
             f"{L('Recognition')}: {data['asr_ms']} ms · {L('Translation')}: {data['translation_ms']} ms\n"
