@@ -1,0 +1,58 @@
+name: Windows installer
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*.*.*']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: x64
+      - name: Dependencies and tests
+        shell: pwsh
+        run: |
+          python -m pip install -r requirements.txt pyinstaller
+          python -m unittest -v
+          python -m py_compile app.py design.py runtime.py release.py core.py
+      - name: Freeze windowed app
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean --onedir --windowed --name Bridge --icon assets/bridge.ico --add-data 'assets;assets' --collect-all faster_whisper --collect-all ctranslate2 --collect-all av --collect-all pyaudiowpatch --collect-all onnxruntime app.py
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $version = python -c "from release import VERSION;print(VERSION)"
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") { throw 'Tag/version mismatch' }
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/DAppVersion=$version" installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem output\*.exe | ForEach-Object { "$( (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower() )  $($_.Name)" | Set-Content ($_.FullName + '.sha256') }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bridge-Windows-Setup
+          path: output/*
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Bridge-Windows-Setup
+          path: output
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = (Get-ChildItem output -File).FullName
+          gh release create $env:GITHUB_REF_NAME $files --repo $env:GITHUB_REPOSITORY --verify-tag --title "Bridge Studio $env:GITHUB_REF_NAME" --generate-notes
