@@ -163,4 +163,10 @@ jobs:
           set -euo pipefail
           cd output
           sha256sum -c Bridge-Setup-0.7.3.exe.sha256
-          gh release create v0.7.3 Bridge-Setup-0.7.3.exe Bridge-Setup-0.7.3.exe.sha256 --repo "$GITHUB_REPOSITORY" --target e1d8a7f1b1cc3115096eb8f546f47eecd524bdcc --title "Bridge Studio v0.7.3" --notes "Bundled glass orb and light ribbon artwork. Interactive controls and live audio meter remain native. Offline engine unchanged." --latest
+          # The tested app source is unchanged; only the CI workflow was repaired.
+          changes=$(gh api "repos/$GITHUB_REPOSITORY/compare/e1d8a7f1b1cc3115096eb8f546f47eecd524bdcc...$GITHUB_SHA" --jq '.files[].filename')
+          if [ "$changes" != ".github/workflows/windows.yml" ]; then
+            echo "Application source differs from the tested build"; exit 1
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+          gh release create v0.7.3 Bridge-Setup-0.7.3.exe Bridge-Setup-0.7.3.exe.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Bridge Studio v0.7.3" --notes "Bundled glass orb and light ribbon artwork. Interactive controls and live audio meter remain native. Offline engine unchanged." --latest
