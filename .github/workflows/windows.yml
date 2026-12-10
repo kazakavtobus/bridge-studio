@@ -14,7 +14,6 @@ permissions:
   contents: read
 jobs:
   build:
-    if: github.event_name != 'push' || github.event.head_commit.message != 'Recover tested 0.7.3 release without rebuild'
     runs-on: windows-latest
     env:
       PYTHONUTF8: '1'
@@ -139,34 +138,5 @@ jobs:
           $files = (Get-ChildItem output -File).FullName
           $setup = Get-ChildItem output/Bridge-Setup-*.exe | Select-Object -First 1
           $tag = 'v' + ($setup.BaseName -replace '^Bridge-Setup-','')
-          gh release create $tag $files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "Bridge Studio $tag" --notes 'Bundled glass orb and light ribbon artwork from the approved mockup. Interactive controls and live audio meter remain native. Offline engine unchanged.'
+          gh release create $tag $files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "Bridge Studio $tag" --notes "UI refinement: larger readable typography, contained artwork with feathered edges, fewer borders and centered dialogue empty state. Translation engines unchanged."
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-  recover_073:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Recover tested 0.7.3 release without rebuild'
-    runs-on: ubuntu-latest
-    permissions:
-      actions: read
-      contents: write
-    steps:
-      - name: Retrieve previously tested installer
-        uses: actions/download-artifact@v4
-        with:
-          name: Bridge-Windows-Setup
-          path: output
-          github-token: ${{ github.token }}
-          run-id: 48428270815
-      - name: Validate and publish existing installer
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd output
-          sha256sum -c Bridge-Setup-0.7.3.exe.sha256
-          # The tested app source is unchanged; only the CI workflow was repaired.
-          changes=$(gh api "repos/$GITHUB_REPOSITORY/compare/e1d8a7f1b1cc3115096eb8f546f47eecd524bdcc...$GITHUB_SHA" --jq '.files[].filename')
-          if [ "$changes" != ".github/workflows/windows.yml" ]; then
-            echo "Application source differs from the tested build"; exit 1
-          fi
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
-          gh release create v0.7.3 Bridge-Setup-0.7.3.exe Bridge-Setup-0.7.3.exe.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Bridge Studio v0.7.3" --notes "Bundled glass orb and light ribbon artwork. Interactive controls and live audio meter remain native. Offline engine unchanged." --latest

@@ -11,6 +11,7 @@ with tempfile.TemporaryDirectory() as td:
     from runtime import asset_path
     assert hashlib.sha256(asset_path('bridge-hero.webp').read_bytes()).hexdigest()=='580932ab7f451864f0db9ddf7498c69f26becd4ec9a2c5ef68c46be899cffa1c'
     assert not window.wave.hero_art.isNull(), 'Bundled reference artwork failed to load'
+    assert window.history.empty.isHidden()==False
     from PySide6.QtGui import QImage,QPainter
     from PySide6.QtCore import QRectF,Qt
     from design import paint_shell
@@ -32,6 +33,10 @@ with tempfile.TemporaryDirectory() as td:
     window.latency_chart.append(125);window.latency_chart.append(110);window.latency_chart.append(132)
     QTest.qWait(100);window.grab().save(str(shots/'01b-dialog-test.png'))
     window.history.clear()
+    assert not window.history.empty.isHidden()
+    assert window.history.tail.isHidden()
+    window.resize(1100,730);QTest.qWait(200);window.grab().save(str(shots/'01c-compact.png'))
+    window.resize(1320,830)
     window.tabs.setCurrentIndex(2)
     app.processEvents()
     assert window.device.setting_row.isVisible()
