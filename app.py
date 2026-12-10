@@ -9,7 +9,7 @@ from core import Translator, Segmenter, profile, put_latest, segment_expired
 from fast_mt import FastTranslator
 import logging
 import process_audio
-from release import VERSION, check_release, download_update, launch_update
+from release import VERSION, check_release, download_update, launch_update, update_result
 from runtime import ensure_engine, require_model, pull_model, asset_path, configure_logging, whisper_path, engine_backend, configure_cuda, stop_engine
 from design import StudioUI, icon, paint_shell
 
@@ -232,7 +232,7 @@ class App(StudioUI, QWidget):
         self.bus=Bus();self.translator=Translator();self.engine=AudioEngine(self.bus,self.translator);self.overlay=Overlay();self.voice_stop=None;self.voice_gen=0;self.manual_busy=False;self.hotkeys=[];self.last_audio=0;self.update_url=None;self.update_info=None;self.updating=False;self.loading_devices=False
         try:self.settings=json.loads(SETTINGS.read_text(encoding='utf-8'))
         except Exception:self.settings={}
-        self.ui();self.bind();QTimer.singleShot(100,self.load_devices);QTimer.singleShot(150,self.register_hotkeys)
+        self.ui();self.bind();QTimer.singleShot(100,self.load_devices);QTimer.singleShot(150,self.register_hotkeys);QTimer.singleShot(350,self.show_update_result)
     def paintEvent(self,event):
         p=QPainter(self)
         paint_shell(p,QRectF(self.rect()),getattr(self,'theme','dark'),self.isMaximized())
@@ -259,6 +259,10 @@ class App(StudioUI, QWidget):
         old=self.device.currentText() if getattr(self,'_device_loaded',False) and self.device.currentData() is not None else self.settings.get('capture_device_name') if not getattr(self,'_device_loaded',False) else None;self._device_loaded=True;self.device.clear();self.device.addItem(L('Default output'),None)
         for i,name,default in items:self.device.addItem(name,i)
         self.device.setCurrentIndex(max(0,self.device.findText(old))) if old else self.device.setCurrentIndex(0)
+    def show_update_result(self):
+        value=update_result()
+        if value=='ok':self.status.setText(L('Update installed successfully')+' · '+VERSION)
+        elif value:self.status.setText(L('Update failed: ')+value);self.update_btn.setToolTip(str(HOME/'update-install.log'))
     def check_updates(self):
         if self.updating:return
         if self.update_info:
@@ -282,11 +286,13 @@ class App(StudioUI, QWidget):
         self.update_progress.setValue(percent);self.update_btn.setText(L('Downloading update')+f' {percent}%')
     def on_update_ready(self,result):
         self.updating=False;self.update_btn.setEnabled(True);self.update_btn.setText(L('Install update'))
-        if isinstance(result,dict):self.status.setText(result['error']);return
+        if isinstance(result,dict):self.status.setText(result['error']);self.update_btn.setText(L('Retry update'));return
         try:
+            self.update_btn.setText(L('Installing update…'));self.update_btn.setEnabled(False);self.status.setText(L('Installing update…'))
             if self.voice_stop:self.voice_stop.set()
             stop_engine();launch_update(result);self.close();QApplication.quit()
-        except Exception as e:self.status.setText(str(e))
+        except Exception as e:
+            logging.exception('Update launch failed');self.status.setText(L('Update failed: ')+str(e));self.update_btn.setEnabled(True);self.update_btn.setText(L('Retry update'))
     def prepare_model(self):
         if not self.model_btn.isEnabled():return
         model=self.translator.model;self.model_btn.setEnabled(False)
@@ -390,6 +396,12 @@ if __name__=='__main__':
     try:ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
     except Exception:pass
     configure_logging()
+    try:ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('Bridge.Studio.Desktop')
+    except Exception:pass
+    if '--update-probe' in sys.argv:
+        Path(sys.argv[sys.argv.index('--update-probe')+1]).write_text(VERSION,encoding='utf-8');sys.exit(0)
+    if '--test-native-update' in sys.argv:
+        i=sys.argv.index('--test-native-update');launch_update(sys.argv[i+1],probe=sys.argv[i+2]);sys.exit(0)
     configure_cuda()
     if '--test-fast-translation' in sys.argv:
         from fast_mt import self_test

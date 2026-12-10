@@ -12,13 +12,13 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QWidget,QFrame,QLabel,QPushButton,QVBoxLayout,QHBoxLayout,QGridLayout,QStackedWidget,QComboBox,QCheckBox,QSpinBox,QDoubleSpinBox,QPlainTextEdit,QTextEdit,QScrollArea,QGraphicsOpacityEffect,QSizePolicy,QButtonGroup,QApplication,QSizeGrip,QSlider,QGraphicsDropShadowEffect,QProgressBar)
 
 PALETTES={
- 'dark':dict(bg='#181026',side='#251831',panel='#281c37',field='#392b49',line='#4c3b5d',text='#fcf8ff',muted='#d9cce6',dim='#b6a7c7',accent='#d4a9ff',hover='#49375e',selected='#60367d',primary='#d473ff',onprimary='#ffffff',green='#8ff0b2'),
+ 'dark':dict(bg='#141127',side='#211a39',panel='#241d40',field='#352d55',line='#50436e',text='#fcf8ff',muted='#e0d6ed',dim='#baafd2',accent='#d4a9ff',hover='#4a3970',selected='#593881',primary='#d473ff',onprimary='#ffffff',green='#8ff0b2'),
  'light':dict(bg='#f7f7f9',side='#efeff2',panel='#ffffff',field='#f3f3f6',line='#e3e3e8',text='#19191e',muted='#61616c',dim='#70707a',accent='#6252b5',hover='#e8e8ed',selected='#e4e0f6',primary='#282536',onprimary='#ffffff',green='#207c50')}
 ICONS={
  'voice':'<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/>',
  'text':'<path d="M4 5h16v12H9l-5 4V5ZM8 9h8M8 13h5"/>',
  'scan':'<path d="M8 3H3v5M16 3h5v5M3 16v5h5m8 0h5v-5M7 10h10M7 14h7"/>',
- 'settings':'<circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/>',
+ 'settings':'<path d="M3 6h7m4 0h7M3 12h12m4 0h2M3 18h3m4 0h11"/><circle cx="12" cy="6" r="2"/><circle cx="17" cy="12" r="2"/><circle cx="8" cy="18" r="2"/>',
  'sun':'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/>',
  'moon':'<path d="M20 15.5A9 9 0 0 1 8.5 4 9 9 0 1 0 20 15.5Z"/>',
  'copy':'<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
@@ -44,24 +44,58 @@ def icon(name,color='#a3a9ba',size=20):
 def label(text,role='body',wrap=False):
     w=QLabel(text);w.setObjectName(role);w.setWordWrap(wrap);w.setTextFormat(Qt.TextFormat.PlainText);return w
 
-class AccentButton(QPushButton):
+class MotionButton(QPushButton):
     def __init__(self,text):
-        super().__init__(text)
-        self.glow=QGraphicsDropShadowEffect(self)
-        self.glow.setOffset(0,1);self.glow.setBlurRadius(15);self.glow.setColor(QColor(231,72,232,145));self.setGraphicsEffect(self.glow)
-        self.motion=QPropertyAnimation(self.glow,b'blurRadius',self);self.motion.setDuration(190);self.motion.setEasingCurve(QEasingCurve.Type.OutCubic)
+        super().__init__(text);self.light=0.;self.motion=QVariantAnimation(self);self.motion.setDuration(240);self.motion.setEasingCurve(QEasingCurve.Type.OutCubic);self.motion.valueChanged.connect(self._step)
+    def _step(self,value):self.light=float(value);self.update()
     def animate(self,end):
-        self.motion.stop();self.motion.setStartValue(self.glow.blurRadius());self.motion.setEndValue(end);self.motion.start()
-    def enterEvent(self,e):self.animate(30 if self.isEnabled() else 12);super().enterEvent(e)
-    def leaveEvent(self,e):self.animate(15);super().leaveEvent(e)
-    def mousePressEvent(self,e):self.animate(3);super().mousePressEvent(e)
-    def mouseReleaseEvent(self,e):self.animate(30 if self.underMouse() else 15);super().mouseReleaseEvent(e)
+        self.motion.stop();self.motion.setStartValue(self.light);self.motion.setEndValue(float(end));self.motion.start()
+    def enterEvent(self,e):self.animate(1 if self.isEnabled() else 0);super().enterEvent(e)
+    def leaveEvent(self,e):self.animate(0);super().leaveEvent(e)
+    def mousePressEvent(self,e):self.animate(.15);super().mousePressEvent(e)
+    def mouseReleaseEvent(self,e):self.animate(1 if self.underMouse() else 0);super().mouseReleaseEvent(e)
+    def paintEvent(self,e):
+        super().paintEvent(e)
+        if not self.isEnabled() or self.light<.005:return
+        p=QPainter(self);p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r=QRectF(self.rect()).adjusted(1,1,-1,-1);g=QLinearGradient(r.topLeft(),r.bottomRight());g.setColorAt(0,QColor(255,230,255,int(35*self.light)));g.setColorAt(.55,QColor(255,255,255,int(8*self.light)));g.setColorAt(1,QColor(175,161,255,int(18*self.light)))
+        p.setPen(Qt.PenStyle.NoPen);p.setBrush(g);p.drawRoundedRect(r,12,12);p.end()
+
+class AccentButton(MotionButton):pass
+
+class GlassFrame(QFrame):
+    def __init__(self,role):
+        super().__init__();self.setObjectName(role);self.role=role
+    def paintEvent(self,event):
+        p=QPainter(self);p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r=QRectF(self.rect()).adjusted(.8,.8,-.8,-.8);rad=22 if self.role=='hero' else 17
+        path=QPainterPath();path.addRoundedRect(r,rad,rad);dark=getattr(self.window(),'theme','dark')=='dark'
+        base=QLinearGradient(r.topLeft(),r.bottomRight())
+        stops=((0,(103,78,158,74)),(.48,(45,34,91,105)),(1,(67,42,110,91))) if dark else ((0,(255,255,255,220)),(.5,(255,255,255,185)),(1,(235,225,249,190)))
+        if self.role=='controls' and dark:stops=((0,(128,102,184,75)),(.5,(73,61,131,75)),(1,(83,65,136,90)))
+        for at,rgba in stops:base.setColorAt(at,QColor(*rgba))
+        p.setPen(Qt.PenStyle.NoPen);p.fillPath(path,base)
+        p.save();p.setClipPath(path)
+        for x,y,col,alpha,scale in ((.05,0,'#e1b5ff',27,.9),(.96,.96,'#856cff',30,.8),(.65,1,'#e54cdb',17,.6)):
+            center=QPointF(r.left()+r.width()*x,r.top()+r.height()*y);g=QRadialGradient(center,max(1,r.width()*scale));c=QColor(col);c.setAlpha(alpha if dark else alpha//2);g.setColorAt(0,c);c.setAlpha(0);g.setColorAt(1,c);p.fillPath(path,g)
+        p.restore()
+        edge=QLinearGradient(r.topLeft(),r.bottomRight())
+        for at,rgba in ((0,(216,186,255,96)),(.32,(157,133,224,45)),(.7,(157,133,224,23)),(1,(205,140,246,61))):edge.setColorAt(at,QColor(*rgba) if dark else QColor(145,120,190,65))
+        p.setBrush(Qt.BrushStyle.NoBrush);p.setPen(QPen(QBrush(edge),1.1));p.drawPath(path);p.end()
+
+class PageTransition(QWidget):
+    def __init__(self,parent,pixmap):
+        super().__init__(parent);self.pixmap=pixmap;self.amount=0.;self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents);self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground);self.setGeometry(parent.rect());self.show();self.raise_()
+        self.anim=QVariantAnimation(self);self.anim.setDuration(230);self.anim.setStartValue(0.);self.anim.setEndValue(1.);self.anim.setEasingCurve(QEasingCurve.Type.OutCubic);self.anim.valueChanged.connect(self.step);self.anim.finished.connect(self.deleteLater);self.anim.start()
+    def step(self,v):self.amount=float(v);self.update()
+    def paintEvent(self,e):
+        p=QPainter(self);p.setOpacity(1-self.amount);p.drawPixmap(QPointF(-8*self.amount,0),self.pixmap);p.end()
 
 class Toggle(QCheckBox):
     def __init__(self,text):
         super().__init__(text);self.setCursor(Qt.CursorShape.PointingHandCursor);self.setMinimumHeight(32)
         self.progress=float(self.isChecked())
-        self.anim=QVariantAnimation(self);self.anim.setDuration(170);self.anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.anim=QVariantAnimation(self);self.anim.setDuration(235);self.anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.anim.valueChanged.connect(self._progress);self.toggled.connect(self._changed)
     def _progress(self,value):self.progress=float(value);self.update()
     def _changed(self,value):
@@ -91,12 +125,12 @@ class ValueSlider(QWidget):
     def setValue(self,value):self.slider.setValue(round(value*self.scale))
 
 def button(text,role='secondary',fn=None):
-    b=AccentButton(text) if role=='primary' else QPushButton(text);b.setObjectName(role);b.setCursor(Qt.CursorShape.PointingHandCursor);b.setMinimumHeight(40)
+    b=AccentButton(text) if role=='primary' else MotionButton(text);b.setObjectName(role);b.setCursor(Qt.CursorShape.PointingHandCursor);b.setMinimumHeight(40)
     if fn:b.clicked.connect(fn)
     return b
 
 def panel():
-    w=QFrame();w.setObjectName('panel');l=QVBoxLayout(w);l.setContentsMargins(24,22,24,22);l.setSpacing(16);return w,l
+    w=GlassFrame('panel');l=QVBoxLayout(w);l.setContentsMargins(24,22,24,22);l.setSpacing(16);return w,l
 
 def page():
     w=QWidget();l=QVBoxLayout(w);l.setContentsMargins(0,0,0,0);l.setSpacing(20);return w,l
@@ -110,16 +144,16 @@ def stylesheet(p):
     QWidget {{background:transparent;color:{p['text']};font-family:"Segoe UI Variable","Segoe UI";font-size:16px;}}
     QWidget#window {{background:transparent;}}
     QFrame#titlebar {{background:transparent;border-bottom:1px solid {p['line']};border-top-left-radius:20px;border-top-right-radius:20px;}} QPushButton#windowButton,QPushButton#windowClose {{background:transparent;border:0;padding:0;font-size:19px;}} QPushButton#windowButton:hover {{background:{p['hover']};}} QPushButton#windowClose:hover {{background:#c42b3d;color:white;}}
-    QFrame#sidebar {{background:{'qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #30213e,stop:0.5 #24182f,stop:1 #2c1b39)' if p is PALETTES['dark'] else 'rgba(255,255,255,190)'};border:1px solid {p['line']};border-radius:19px;}}
-    QFrame#panel {{background:{'qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 rgba(58,43,76,230),stop:0.6 rgba(42,30,58,242),stop:1 rgba(47,32,63,240))' if p is PALETTES['dark'] else 'rgba(255,255,255,190)'};border:1px solid {p['line']};border-radius:20px;}}
+    QFrame#sidebar {{background:transparent;border:0;}}
+    QFrame#panel {{background:transparent;border:0;}}
     QFrame#footer {{background:{p['side']};border:1px solid {p['line']};border-radius:12px;}}
     QLabel#brand {{font-size:31px;font-weight:700;}}
     QLabel#heroTitle {{font-size:38px;font-weight:700;}}
     QLabel#heroDesc {{font-size:17px;color:{p['muted']};}}
     QLabel#pill {{font-size:14px;font-weight:500;color:{p['muted']};border:0;border-radius:15px;padding:7px 13px;background:{p['selected']};}}
     QLabel#controlLabel {{font-size:15px;color:{p['muted']};font-weight:500;}}
-    QFrame#controls {{background:{'rgba(69,43,86,125)' if p is PALETTES['dark'] else 'rgba(255,255,255,175)'};border:0;border-radius:17px;}}
-    QFrame#dialog {{background:{'qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #2b1d3d,stop:0.6 #251831,stop:1 #2e1d3e)' if p is PALETTES['dark'] else '#ffffff'};border:1px solid {p['line']};border-radius:18px;}}
+    QFrame#controls {{background:transparent;border:0;}}
+    QFrame#dialog {{background:transparent;border:0;}}
     QFrame#dialogHeader {{background:transparent;border-bottom:1px solid {p['line']};border-top-left-radius:17px;border-top-right-radius:17px;}}
     QLabel#sourceBubble {{background:{p['field']};border:0;border-radius:10px;padding:10px 13px;font-size:16px;}}
     QLabel#targetBubble {{background:{'rgba(112,38,121,125)' if p is PALETTES['dark'] else '#f1e3fa'};border:0;border-radius:10px;padding:10px 13px;font-size:16px;}}
@@ -130,9 +164,9 @@ def stylesheet(p):
     QLabel#emptyTitle {{font-size:17px;color:{p['muted']};}}
     QLabel#emptyHint {{font-size:14px;color:{p['dim']};}}
     QLabel#metricSmall {{font-size:17px;font-weight:600;}}
-    QFrame#hero {{background:{'qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #352045,stop:0.52 #291837,stop:1 #2b1b42)' if p is PALETTES['dark'] else 'qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #e9d9ff,stop:0.55 #f9f5ff,stop:1 #f4dff2)'};border:1px solid {p['line']};border-radius:24px;}}
-    QFrame#metricCard {{background:{'qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #39284c,stop:0.65 #2c203d,stop:1 #2b1e3a)' if p is PALETTES['dark'] else '#ffffff'};border:1px solid {p['line']};border-radius:16px;}}
-    QFrame#sideInfo {{background:{p['field']};border:1px solid {p['line']};border-radius:14px;}}
+    QFrame#hero {{background:transparent;border:0;}}
+    QFrame#metricCard {{background:transparent;border:0;}}
+    QFrame#sideInfo {{background:transparent;border:0;}}
     QLabel#navCaption {{font-size:10px;font-weight:700;color:{p['dim']};}}
     QLabel#eyebrow {{font-size:11px;font-weight:700;color:{p['accent']};}}
     QLabel#pageTitle {{font-size:34px;font-weight:650;}}
@@ -146,13 +180,13 @@ def stylesheet(p):
     QPushButton:pressed {{background:{p['selected']};}}
     QPushButton:disabled {{color:{p['dim']};border-color:{p['line']};background:{p['field']};}}
     QPushButton#primary {{background:qlineargradient(x1:0,y1:1,x2:1,y2:0,stop:0 #7548f3,stop:0.53 #bd4df1,stop:1 #f33cab);color:white;border:1px solid #f5b5ff;font-size:18px;font-weight:650;border-radius:13px;padding:10px 18px;}}
-    QPushButton#primary:hover {{border-color:white;background:qlineargradient(x1:0,y1:1,x2:1,y2:0,stop:0 #8f68ff,stop:0.53 #cc65ff,stop:1 #ff65bc);}}
+    QPushButton#primary:hover {{border-color:#f5b5ff;}}
     QPushButton#primary[active="true"] {{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #ffc1df,stop:1 #f294b4);color:#441831;border-color:#ffc1df;}}
     QProgressBar {{background:{p['field']};border:1px solid {p['line']};border-radius:7px;min-height:12px;text-align:center;}} QProgressBar::chunk {{border-radius:6px;background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #9c7dff,stop:1 #e7a5e8);}}
     QPushButton#primary:disabled {{background:{p['hover']};color:{p['dim']};border-color:{p['line']};}}
     QPushButton#nav {{text-align:left;background:transparent;border:1px solid transparent;color:{p['muted']};padding:13px 15px;font-size:17px;font-weight:500;border-radius:13px;}}
-    QPushButton#nav:hover {{background:{p['hover']};color:{p['text']};}}
-    QPushButton#nav:checked {{background:{'qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #77356f,stop:0.55 #643680,stop:1 #543384)' if p is PALETTES['dark'] else '#e8d9ff'};border:1px solid {p['line']};color:{p['text']};}}
+    QPushButton#nav:hover {{color:{p['text']};}}
+    QPushButton#nav:checked {{background:{'qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #a13aa6,stop:0.55 #7e43cb,stop:1 #6041c2)' if p is PALETTES['dark'] else '#e8d9ff'};border:1px solid {p['line']};color:{p['text']};}}
     QTextEdit#transcript {{background:transparent;border:0;padding:0;}}
     QFrame#footer {{background:transparent;border:0;}}
     QPushButton#quiet {{background:transparent;border:1px solid transparent;color:{p['muted']};}}
@@ -177,11 +211,11 @@ def paint_shell(p,r,theme='dark',maximized=False):
     path=QPainterPath();path.addRoundedRect(rect,radius,radius)
     dark=theme=='dark'
     grad=QLinearGradient(rect.topLeft(),rect.bottomRight())
-    stops=((0,'#2c1a39'),(.48,'#191125'),(1,'#2b1938')) if dark else ((0,'#eae2f8'),(.52,'#f9f7fe'),(1,'#f2e3f4'))
+    stops=((0,'#271a49'),(.48,'#171334'),(1,'#261640')) if dark else ((0,'#eae2f8'),(.52,'#f9f7fe'),(1,'#f2e3f4'))
     for at,c in stops:grad.setColorAt(at,QColor(c))
     p.setPen(Qt.PenStyle.NoPen);p.fillPath(path,grad)
     p.save();p.setClipPath(path)
-    for cx,cy,extent,color,alpha in ((.05,.05,.65,'#8051d0',38),(.92,.10,.63,'#7543bc',32),(.85,.96,.68,'#b84b91',38)):
+    for cx,cy,extent,color,alpha in ((.13,.05,.56,'#ac4ce2',70),(.88,.16,.56,'#4858e7',64),(.08,.78,.55,'#6250d9',48),(.82,.98,.62,'#be50da',57)):
         glow=QRadialGradient(QPointF(rect.width()*cx,rect.height()*cy),max(1,rect.width()*extent))
         c=QColor(color);c.setAlpha(alpha if dark else alpha//2);glow.setColorAt(0,c);c.setAlpha(0);glow.setColorAt(1,c);p.fillPath(path,glow)
     p.restore();p.setBrush(Qt.BrushStyle.NoBrush);rim=QLinearGradient(rect.topLeft(),rect.bottomRight());rim.setColorAt(0,QColor('#76578e' if dark else '#cfc2e0'));rim.setColorAt(.5,QColor('#4f3d67' if dark else '#e2d7ef'));rim.setColorAt(1,QColor('#8c5287' if dark else '#cfc2e0'));p.setPen(QPen(QBrush(rim),1.5));p.drawPath(path)
@@ -387,12 +421,12 @@ class StudioUI:
     def ui(self):
         self.setObjectName('window');self.resize(1320,830);self.setMinimumSize(1100,730);self.theme=self.settings.get('theme','dark');self.theme=self.theme if self.theme in PALETTES else 'dark';self.icon_widgets=[];self.nav=[]
         shell=QVBoxLayout(self);shell.setContentsMargins(1,1,1,1);shell.setSpacing(0);shell.addWidget(TitleBar(self));body=QWidget();shell.addWidget(body,1);outer=QHBoxLayout(body);outer.setContentsMargins(12,10,12,12);outer.setSpacing(18)
-        sidebar=QFrame();sidebar.setObjectName('sidebar');sidebar.setFixedWidth(224);side=QVBoxLayout(sidebar);side.setContentsMargins(17,25,17,17);side.setSpacing(9);outer.addWidget(sidebar)
-        brandrow=QHBoxLayout();self.brand_icon=QLabel();self.brand_icon.setFixedSize(38,38);brandrow.addWidget(self.brand_icon);brandrow.addWidget(label('bridge.','brand'));brandrow.addStretch();side.addLayout(brandrow);side.addSpacing(25)
+        sidebar=GlassFrame('sidebar');sidebar.setFixedWidth(224);side=QVBoxLayout(sidebar);side.setContentsMargins(17,25,17,17);side.setSpacing(9);outer.addWidget(sidebar)
+        brandrow=QHBoxLayout();self.brand_icon=QLabel();self.brand_icon.setFixedSize(48,48);brandrow.addWidget(self.brand_icon);brandrow.addWidget(label('bridge.','brand'));brandrow.addStretch();side.addLayout(brandrow);side.addSpacing(25)
         self.tabs=QStackedWidget();self.nav_group=QButtonGroup(self);self.nav_group.setExclusive(True)
         for i,(name,ico) in enumerate([(L('Голос'),'voice'),(L('Переписка'),'text'),(L('Настройки'),'settings'),(L('Субтитры'),'scan')]):
             b=button(name,'nav',lambda checked=False,n=i:self.navigate(n));b.setCheckable(True);b.setIconSize(QSize(22,22));b.setMinimumHeight(49);self.nav_group.addButton(b,i);self.nav.append((b,ico));side.addWidget(b)
-        self.nav[0][0].setChecked(True);side.addStretch();info=QFrame();info.setObjectName('sideInfo');inf=QVBoxLayout(info);inf.setContentsMargins(12,12,12,12);inf.setSpacing(5);inf.addWidget(label('●  '+L('Local · private'),'good'));side.addWidget(info);side.addWidget(label('Bridge '+VERSION,'tiny'),0,Qt.AlignmentFlag.AlignHCenter);self.theme_btn=button(L('Светлая тема'),'quiet',self.toggle_theme);side.addWidget(self.theme_btn)
+        self.nav[0][0].setChecked(True);side.addStretch();info=GlassFrame('sideInfo');inf=QVBoxLayout(info);inf.setContentsMargins(12,12,12,12);inf.setSpacing(5);inf.addWidget(label('●  '+L('Local · private'),'good'));side.addWidget(info);side.addWidget(label('Bridge '+VERSION,'tiny'),0,Qt.AlignmentFlag.AlignHCenter);self.theme_btn=button(L('Светлая тема'),'quiet',self.toggle_theme);side.addWidget(self.theme_btn)
         content=QWidget();root=QVBoxLayout(content);root.setContentsMargins(6,5,7,3);root.setSpacing(10);outer.addWidget(content,1);root.addWidget(self.tabs,1)
         self.build_voice();self.build_text();self.build_settings();self.build_subtitles();self.tabs.currentChanged.connect(self.sync_nav)
         footer=QFrame();footer.setObjectName('footer');fl=QHBoxLayout(footer);fl.setContentsMargins(13,9,13,9);self.status=label(L('Готов к запуску'),'status',True);self.status.setMinimumHeight(26);fl.addWidget(self.status,1);fl.addWidget(QSizeGrip(self));root.addWidget(footer)
@@ -400,24 +434,16 @@ class StudioUI:
     def decorated(self,b,ico):
         self.icon_widgets.append((b,ico));b.setIconSize(QSize(20,20));return b
     def navigate(self,i):
-        if i!=self.tabs.currentIndex():self.tabs.setCurrentIndex(i)
+        if i==self.tabs.currentIndex():return
+        for overlay in self.tabs.findChildren(PageTransition):overlay.hide();overlay.deleteLater()
+        old=self.tabs.currentWidget().grab();self.tabs.setCurrentIndex(i);PageTransition(self.tabs,old)
     def sync_nav(self,i):
         for j,(b,ico) in enumerate(self.nav):b.setChecked(i==j);b.setIcon(icon(ico,self.nav_color(j,i==j)))
-        # Animate a single transition at a time; remove effect when it finishes.
-        if getattr(self,'_transition',None) is not None:
-            self._transition.stop();self._transition.deleteLater();self._transition=None
-            self._transition_page.setGraphicsEffect(None)
-        w=self.tabs.currentWidget();eff=QGraphicsOpacityEffect(w);w.setGraphicsEffect(eff);eff.setOpacity(.65);anim=QPropertyAnimation(eff,b'opacity',w);anim.setDuration(240);anim.setStartValue(.65);anim.setEndValue(1.0);anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._transition=anim;self._transition_page=w
-        def finish():
-            if self._transition is anim:
-                self._transition=None;anim.deleteLater();w.setGraphicsEffect(None)
-        anim.finished.connect(finish);anim.start()
     def nav_color(self,i,active):
         if self.theme=='light':return PALETTES['light']['accent'] if active else PALETTES['light']['muted']
         return '#ffffff' if active else ['#c5adff','#e1b4ef','#bdc6ff','#c3b7eb'][i]
     def apply_theme(self):
-        p=PALETTES[self.theme];self.wave.palette_data=p;self.wave.cache_key=None;self.wave.update();self.setStyleSheet(stylesheet(p));self.update();self.brand_icon.setPixmap(icon('logo',p['accent'],32).pixmap(32,32));self.theme_btn.setText(L('Светлая тема') if self.theme=='dark' else L('Тёмная тема'));self.theme_btn.setIcon(icon('sun' if self.theme=='dark' else 'moon',p['muted']));
+        p=PALETTES[self.theme];self.wave.palette_data=p;self.wave.cache_key=None;self.wave.update();self.setStyleSheet(stylesheet(p));self.update();self.brand_icon.setPixmap(QIcon(str(asset_path('bridge-logo.svg'))).pixmap(46,46));self.theme_btn.setText(L('Светлая тема') if self.theme=='dark' else L('Тёмная тема'));self.theme_btn.setIcon(icon('sun' if self.theme=='dark' else 'moon',p['muted']));
         for i,(b,ico) in enumerate(self.nav):b.setIcon(icon(ico,self.nav_color(i,i==self.tabs.currentIndex())))
         for b,ico in self.icon_widgets:b.setIcon(icon(ico,p['muted']))
         for t in (self.history,):t.palette_data=p;t.render_entries()
@@ -425,14 +451,14 @@ class StudioUI:
         self.theme='light' if self.theme=='dark' else 'dark';self.apply_theme()
     def build_voice(self):
         w,l=page();l.setSpacing(17)
-        hero=QFrame();hero.setObjectName('hero');hl=QVBoxLayout(hero);hl.setContentsMargins(17,12,17,17);hl.setSpacing(8)
+        hero=GlassFrame('hero');hl=QVBoxLayout(hero);hl.setContentsMargins(17,12,17,17);hl.setSpacing(8)
         banner=QHBoxLayout();banner.setContentsMargins(15,0,3,0);banner.setSpacing(12)
         left=QVBoxLayout();left.setSpacing(10);left.addStretch(1)
         pill=label('ϟ  '+L('Real-time voice translation'),'pill');left.addWidget(pill,0,Qt.AlignmentFlag.AlignLeft)
         left.addWidget(label(L('Voice translation'),'heroTitle',True));left.addWidget(label(L('Hear your friends in your language. Bridge translates audio into live subtitles.'),'heroDesc',True))
         self.voice_state=label(L('Выключен'),'muted');self.voice_state.hide();left.addStretch(1)
         banner.addLayout(left,5);self.wave=Wave();self.wave.setMaximumHeight(250);banner.addWidget(self.wave,6);hl.addLayout(banner)
-        controls=QFrame();controls.setObjectName('controls');cl=QHBoxLayout(controls);cl.setContentsMargins(13,12,13,13);cl.setSpacing(10)
+        controls=GlassFrame('controls');cl=QHBoxLayout(controls);cl.setContentsMargins(13,12,13,13);cl.setSpacing(10)
         def field(title,widget,stretch=1):
             box=QVBoxLayout();box.setSpacing(6);box.addWidget(label(L(title),'controlLabel'));widget.setMinimumHeight(48);widget.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Fixed);box.addWidget(widget);cl.addLayout(box,stretch)
         self.source=language_combo(self.settings.get('source','ru' if EN else 'en'),True);self.target=language_combo(self.settings.get('target','en' if EN else 'ru'))
@@ -446,7 +472,7 @@ class StudioUI:
         hl.addWidget(controls);l.addWidget(hero)
         stats=QHBoxLayout();stats.setSpacing(12)
         def metric(name,ico,color,role='metric',chart=False):
-            card=QFrame();card.setObjectName('metricCard');r=QHBoxLayout(card);r.setContentsMargins(15,14,15,14);r.setSpacing(12)
+            card=GlassFrame('metricCard');r=QHBoxLayout(card);r.setContentsMargins(15,14,15,14);r.setSpacing(12)
             tile=QLabel();tile.setPixmap(icon(ico,color,25).pixmap(25,25));tile.setAlignment(Qt.AlignmentFlag.AlignCenter);tile.setFixedSize(50,50);tile.setStyleSheet('background:rgba(144,70,194,80);border:0;border-radius:14px;');r.addWidget(tile)
             info=QVBoxLayout();info.setSpacing(4);info.addWidget(label(name,'metricLabel',True));value=label('—',role,True);info.addWidget(value);r.addLayout(info,1)
             spark=Sparkline(color) if chart else None
@@ -456,7 +482,7 @@ class StudioUI:
         self.backend_value,_=metric(L('Active engines'),'layers','#c4a0ff','metricSmall')
         self.drop_value,self.drop_chart=metric(L('Dropped segments'),'alert','#82e9af',chart=True)
         l.addLayout(stats)
-        hist=QFrame();hist.setObjectName('dialog');hh=QVBoxLayout(hist);hh.setContentsMargins(0,0,0,0);hh.setSpacing(0)
+        hist=GlassFrame('dialog');hh=QVBoxLayout(hist);hh.setContentsMargins(0,0,0,0);hh.setSpacing(0)
         header=QFrame();header.setObjectName('dialogHeader');r=QHBoxLayout(header);r.setContentsMargins(19,12,17,12);r.setSpacing(13)
         mark=QLabel();mark.setPixmap(icon('text','#d3b1ff',21).pixmap(21,21));r.addWidget(mark);r.addWidget(label(L('Диалог'),'sectionTitle'));r.addStretch()
         self.show_overlay=Toggle(L('Субтитры'));self.show_overlay.setToolTip(L('Показывать перевод поверх окон'));self.show_overlay.setChecked(self.settings.get('show_overlay',True));r.addWidget(self.show_overlay)

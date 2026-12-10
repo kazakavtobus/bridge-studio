@@ -1,7 +1,7 @@
 """User-initiated updates from the official GitHub release, checksum verified."""
-import json,re,urllib.request,urllib.error,hashlib,os,sys,subprocess,tempfile,base64,shutil
+import json,re,urllib.request,urllib.error,hashlib,os,sys,subprocess,tempfile,shutil,time
 from pathlib import Path
-VERSION='0.7.4'
+VERSION='0.7.5'
 REPO='kazakavtobus/bridge-studio'
 def version_tuple(s):
     m=re.fullmatch(r'v?(\d+)\.(\d+)\.(\d+)',s)
@@ -47,25 +47,29 @@ def download_update(info,progress):
         progress(100);return dest
     except Exception:
         shutil.rmtree(folder,ignore_errors=True);raise
-def launch_update(installer):
+def update_result():
+    state=Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'DiscordBridge'/'update-result.txt'
+    try:
+        value=state.read_text(encoding='utf-8').strip();state.unlink();return value
+    except OSError:return None
+
+def launch_update(installer,probe=None):
     if not getattr(sys,'frozen',False):raise RuntimeError('In-app update requires the installed application.')
-    # The independent OS process waits for Bridge to exit before replacing its binaries.
-    quote=lambda s:"'"+str(s).replace("'","''")+"'"
-    path=quote(installer);app=quote(sys.executable);log=quote(Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'DiscordBridge'/'update.log')
-    script=f"""$ErrorActionPreference='Stop'
-$installer={path}
-$app={app}
-$log={log}
-try {{
-  Wait-Process -Id {os.getpid()} -Timeout 45 -ErrorAction SilentlyContinue
-  if (Get-Process -Id {os.getpid()} -ErrorAction SilentlyContinue) {{ throw 'Bridge did not close' }}
-  $p=Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS','/LOG="'+$log+'"') -Wait -PassThru
-  if ($p.ExitCode -ne 0) {{ throw ('Installer exit '+$p.ExitCode) }}
-  Remove-Item -LiteralPath $installer -Force
-  Remove-Item -LiteralPath (Split-Path $installer) -ErrorAction SilentlyContinue
-}} catch {{ Add-Content -LiteralPath $log -Value $_.Exception.Message }}
-if (Test-Path -LiteralPath $app) {{ Start-Process -FilePath $app }}
-"""
-    encoded=base64.b64encode(script.encode('utf-16-le')).decode('ascii')
-    exe=Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32'/'WindowsPowerShell'/'v1.0'/'powershell.exe'
-    subprocess.Popen([str(exe),'-NoProfile','-NonInteractive','-WindowStyle','Hidden','-EncodedCommand',encoded],creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)|getattr(subprocess,'DETACHED_PROCESS',0),stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    from runtime import asset_path
+    installer=Path(installer).resolve()
+    if not installer.is_file():raise RuntimeError('Downloaded installer missing.')
+    helper=asset_path('bridge-updater.exe')
+    if not helper.is_file():raise RuntimeError('Bundled updater missing.')
+    work=Path(tempfile.mkdtemp(prefix='bridge-helper-'));exe=work/'bridge-updater.exe';shutil.copy2(helper,exe)
+    state=Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'DiscordBridge'/'update-result.txt';state.parent.mkdir(parents=True,exist_ok=True)
+    state.unlink(missing_ok=True);ready=work/'ready.txt'
+    proc=subprocess.Popen([str(exe),str(installer),str(Path(sys.executable).resolve()),str(os.getpid()),str(state),str(ready),str(probe or '-')],cwd=work,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0),stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,close_fds=True)
+    deadline=time.monotonic()+5
+    while time.monotonic()<deadline:
+        if ready.is_file():
+            msg=ready.read_text(encoding='utf-8').strip()
+            if msg=='ready':return
+            if msg.startswith('error:'):raise RuntimeError(msg)
+        if proc.poll() is not None:raise RuntimeError(f'Updater exited ({proc.returncode}).')
+        time.sleep(.04)
+    proc.terminate();raise RuntimeError('Updater did not acknowledge launch.')

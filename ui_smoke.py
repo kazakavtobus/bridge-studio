@@ -11,6 +11,9 @@ with tempfile.TemporaryDirectory() as td:
     from runtime import asset_path
     assert hashlib.sha256(asset_path('bridge-hero.webp').read_bytes()).hexdigest()=='580932ab7f451864f0db9ddf7498c69f26becd4ec9a2c5ef68c46be899cffa1c'
     assert not window.wave.hero_art.isNull(), 'Bundled reference artwork failed to load'
+    from PySide6.QtGui import QIcon
+    assert not QIcon(str(asset_path('bridge-logo.svg'))).isNull()
+    assert len(QIcon(str(asset_path('bridge.ico'))).availableSizes())>=5
     assert window.history.empty.isHidden()==False
     from PySide6.QtGui import QImage,QPainter
     from PySide6.QtCore import QRectF,Qt
@@ -37,7 +40,8 @@ with tempfile.TemporaryDirectory() as td:
     assert window.history.tail.isHidden()
     window.resize(1100,730);QTest.qWait(200);window.grab().save(str(shots/'01c-compact.png'))
     window.resize(1320,830)
-    window.tabs.setCurrentIndex(2)
+    window.navigate(2)
+    QTest.qWait(260)
     app.processEvents()
     assert window.device.setting_row.isVisible()
     assert not hasattr(window,'whisper')

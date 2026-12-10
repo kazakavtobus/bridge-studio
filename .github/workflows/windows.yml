@@ -8,7 +8,7 @@ on:
         default: false
   push:
     branches: [main]
-    paths: [assets/bridge-hero.webp, process_audio.py, process_capture.cpp, ui_smoke.py, release.py, fast_mt.py, build_opus.py, build_cuda.py, model_setup.py, test_model_setup.py, test_core.py, smoke_test.py, build_models.py, installer.iss, runtime.py, core.py, app.py, design.py, language.py, requirements.txt, '.github/workflows/windows.yml']
+    paths: [assets/bridge-logo.svg, build_brand.py, updater.cpp, assets/bridge-hero.webp, process_audio.py, process_capture.cpp, ui_smoke.py, release.py, fast_mt.py, build_opus.py, build_cuda.py, model_setup.py, test_model_setup.py, test_core.py, smoke_test.py, build_models.py, installer.iss, runtime.py, core.py, app.py, design.py, language.py, requirements.txt, '.github/workflows/windows.yml']
     tags: ['v*.*.*']
 permissions:
   contents: read
@@ -29,7 +29,10 @@ jobs:
         run: |
           python -m pip install -r requirements.txt pyinstaller
           python -m unittest -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:QT_QPA_PLATFORM = 'offscreen'
+          python build_brand.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python ui_smoke.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m py_compile app.py design.py runtime.py release.py core.py build_models.py smoke_test.py model_setup.py fast_mt.py build_opus.py build_cuda.py
@@ -47,6 +50,8 @@ jobs:
           if (!$vs) { throw 'MSVC not installed' }
           & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
           cl.exe /nologo /std:c++17 /EHsc /O2 /MT process_capture.cpp /Fe:assets\bridge-capture.exe /link ole32.lib mmdevapi.lib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cl.exe /nologo /std:c++17 /EHsc /O2 /MT updater.cpp /Fe:assets\bridge-updater.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Fetch and verify bundled model assets
         run: python build_models.py
@@ -115,6 +120,27 @@ jobs:
           if (!$p.WaitForExit(120000)) { Stop-Process -Id $p.Id -Force; throw 'Graphical preparation did not close after verification' }
           if ($p.ExitCode -ne 0) { throw "Graphical preparation exit $($p.ExitCode)" }
           if (!(Test-Path (Join-Path $modelDir '.verified'))) { throw 'Verified marker missing after graphical preparation' }
+      - name: Test silent native updater and application restart
+        shell: pwsh
+        timeout-minutes: 12
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP 'BridgeInstallSmoke'
+          $testDir = Join-Path $env:RUNNER_TEMP 'Bridge update test'
+          New-Item -ItemType Directory -Force $testDir | Out-Null
+          $original = (Get-ChildItem output/Bridge-Setup-*.exe | Select-Object -First 1).FullName
+          $copy = Join-Path $testDir 'verified setup.exe'
+          Copy-Item $original $copy
+          $probe = Join-Path $testDir 'restart probe.txt'
+          $p = Start-Process -FilePath (Join-Path $dest 'Bridge.exe') -ArgumentList @('--test-native-update',('"' + $copy + '"'),('"' + $probe + '"')) -PassThru
+          if (!$p.WaitForExit(30000) -or $p.ExitCode -ne 0) { throw 'Updater handoff failed' }
+          $limit = (Get-Date).AddMinutes(9)
+          while (!(Test-Path $probe) -and (Get-Date) -lt $limit) { Start-Sleep -Seconds 2 }
+          $state = Join-Path $env:LOCALAPPDATA 'DiscordBridge\update-result.txt'
+          if (Test-Path $state) { Get-Content $state }
+          if (!(Test-Path $probe)) { throw 'Application did not restart' }
+          if ((Get-Content $state -Raw).Trim() -ne 'ok') { throw 'Silent update failed' }
+          $expected = python -c "from release import VERSION;print(VERSION)"
+          if ((Get-Content $probe -Raw).Trim() -ne $expected) { throw 'Restarted version mismatch' }
       - uses: actions/upload-artifact@v4
         with:
           name: Bridge-Windows-Setup
@@ -138,5 +164,5 @@ jobs:
           $files = (Get-ChildItem output -File).FullName
           $setup = Get-ChildItem output/Bridge-Setup-*.exe | Select-Object -First 1
           $tag = 'v' + ($setup.BaseName -replace '^Bridge-Setup-','')
-          gh release create $tag $files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "Bridge Studio $tag" --notes "UI refinement: larger readable typography, contained artwork with feathered edges, fewer borders and centered dialogue empty state. Translation engines unchanged."
+          gh release create $tag $files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "Bridge Studio $tag" --notes "Native silent updater with installer and restart test; layered glass surfaces, animated controls and new ribbon brand icons. Translation engines unchanged."
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
